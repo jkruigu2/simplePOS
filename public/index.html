@@ -115,6 +115,11 @@ tr.exm td{opacity:.5}
 .cko{display:grid;grid-template-columns:1fr 1.5fr;gap:8px;margin-top:8px}
 .cko .tt{grid-column:1/-1;display:flex;justify-content:space-between;align-items:baseline}
 .cko button{height:46px}
+.dnote{background:var(--soft);border-radius:10px;padding:7px 10px;margin:0 0 10px;font-size:calc(13px*var(--fs,1));display:flex;justify-content:space-between;align-items:center;gap:8px}.dnote button{height:28px;padding:0 10px}
+.dock{position:fixed;left:8px;right:8px;bottom:calc(78px + env(safe-area-inset-bottom,0px));z-index:90;display:flex;gap:8px;overflow-x:auto;padding:4px 2px}
+.tchip{display:flex;align-items:stretch;background:var(--card);border:1px solid var(--bd);border-radius:14px;box-shadow:0 4px 14px rgba(0,0,0,.18);flex:none;max-width:78vw}
+.tchip button{border:0;background:none;height:auto;box-shadow:none;border-radius:0}.tchip>button:first-child{padding:8px 12px;text-align:left}.tchip small{display:block;color:var(--mut)}.tchip .tx{padding:0 12px;color:var(--mut)}
+body.hasdock .wrap{padding-bottom:178px}
 /* ===== bulk restock ===== */
 .rh,.rrow{display:grid;grid-template-columns:1fr 92px 96px;gap:8px;align-items:center}
 .rh{font-size:calc(12px*var(--fs,1));text-transform:uppercase;letter-spacing:.05em;color:var(--mut);padding:2px 0}
@@ -273,7 +278,7 @@ const save=(k,v)=>{
   cacheState()};
 const uq=a=>{const k=new Set();return a.filter(x=>x&&!k.has(x.id)&&k.add(x.id))};
 let loadingData=false,refreshing=false;
-async function boot(q){loadingData=true;try{return await boot0(q)}finally{loadingData=false}}
+async function boot(q){loadingData=!q;try{return await boot0(q)}finally{loadingData=false}}   // only a first load or a login shows the loading bar; background refreshes stay silent
 async function boot0(q){
   await flushQ();
   if(pend()){if(!cats.length&&!prods.length){const c=load('pos3_cache',null);if(c)({cos,users,cats,prods,sales,expenses,moves,logs,rets,branches,custs=[],lays=[],bals={},subinfo=null,trf=[],bnames=[],session}=c),lastSync=c.sync||lastSync;resyn()}return}
@@ -323,19 +328,20 @@ const EYE='<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="c
 
 const CAM='<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>';
 const loadZX=()=>window.ZXing?Promise.resolve():new Promise((ok,no)=>{const s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js';s.onload=ok;s.onerror=no;document.head.appendChild(s)});
-function scan(cb){
+function scan(cb,opt){const multi=!!(opt&&opt.multi);
   const ov=document.createElement('div');ov.className='cfm';ov.style.zIndex=430;
-  ov.innerHTML='<div class="card" style="width:100%;max-width:420px;margin-top:6vh"><div class="row" style="margin-bottom:10px"><h2 style="margin:0">Scan barcode</h2><button id="scx">✕</button></div><video id="scv" playsinline muted style="width:100%;border-radius:8px;background:#000;min-height:180px"></video><p class="mut" id="scs" style="margin:8px 0">Starting camera…</p><div class="row"><input id="scm" placeholder="Or type the barcode" style="flex:1"><button class="pri" id="scok">Use</button></div></div>';
+  ov.innerHTML='<div class="card" style="width:100%;max-width:420px;margin-top:6vh"><div class="row" style="margin-bottom:10px"><h2 style="margin:0">'+(multi?'Scan serial numbers':'Scan barcode')+'</h2><button id="scx">✕</button></div><video id="scv" playsinline muted style="width:100%;border-radius:8px;background:#000;min-height:180px"></video><p class="mut" id="scs" style="margin:8px 0">Starting camera…</p><div class="row"><input id="scm" placeholder="Or type the barcode" style="flex:1"><button class="pri" id="scok">'+(multi?'Add':'Use')+'</button></div>'+(multi?'<button class="pri" id="scdone" style="width:100%;margin-top:8px">Done</button>':'')+'</div>';
   document.body.appendChild(ov);
-  let stream,reader,stop=false;
+  let stream,reader,stop=false,n=0,lastC='',lastT=0;
   const end=c=>{if(stop)return;stop=true;try{stream&&stream.getTracks().forEach(t=>t.stop())}catch(e){}try{reader&&reader.reset()}catch(e){}ov.remove();if(c)cb(c)};
-  $('#scx').onclick=()=>end();$('#scok').onclick=()=>{const v=$('#scm').value.trim();if(v)end(v)};
+  const hit=c=>{if(!multi)return end(c);if(c===lastC&&Date.now()-lastT<2500)return;lastC=c;lastT=Date.now();n++;cb(c);const m=$('#scs');if(m)m.textContent=n+' scanned. Keep scanning, then tap Done'};
+  $('#scx').onclick=()=>end();$('#scok').onclick=()=>{const v=$('#scm').value.trim();if(!v)return;if(multi){$('#scm').value='';lastC='';hit(v)}else end(v)};if(multi)$('#scdone').onclick=()=>end();
   (async()=>{try{
     if(!navigator.mediaDevices)throw 0;
     if('BarcodeDetector' in window){
       const det=new BarcodeDetector(),v=$('#scv');stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}});v.srcObject=stream;await v.play();$('#scs').textContent='Point the camera at a barcode…';
-      const tick=async()=>{if(stop)return;try{const r=await det.detect(v);if(r.length)return end(r[0].rawValue)}catch(e){}setTimeout(tick,250)};tick();
-    }else{await loadZX();reader=new ZXing.BrowserMultiFormatReader();$('#scs').textContent='Point the camera at a barcode…';reader.decodeFromVideoDevice(null,'scv',r=>{if(r)end(r.getText())})}
+      const tick=async()=>{if(stop)return;try{const r=await det.detect(v);if(r.length)hit(r[0].rawValue)}catch(e){}setTimeout(tick,250)};tick();
+    }else{await loadZX();reader=new ZXing.BrowserMultiFormatReader();$('#scs').textContent='Point the camera at a barcode…';reader.decodeFromVideoDevice(null,'scv',r=>{if(r)hit(r.getText())})}
   }catch(e){const m=$('#scs');if(m)m.textContent='Camera unavailable - type the barcode instead.'}})();
 }
 const findCode=v=>{v=String(v).trim().toLowerCase();return v&&bact().find(x=>x.code&&x.code.toLowerCase()===v)};
@@ -377,7 +383,7 @@ document.addEventListener('click',e=>{
   const pn=e.target.closest('[data-pgn]');
   if(pn){const t=pn.closest('.pgr')._t,st=stOf(tkey(t));st.p+=+pn.dataset.pgn;saveTS();applyT(t)}
 });
-document.addEventListener('input',e=>{const t=e.target;if((t.dataset&&(t.dataset.bq!==undefined||t.dataset.bb!==undefined))||t.id==='bnote'||(t.classList&&t.classList.contains('bsrch'))){bulkInput(t);return}if(!t.classList||!t.classList.contains('tsrch'))return;const tb=t.closest('.tb'),tt=tb._t;TQ[tkey(tt)]=t.value;stOf(tkey(tt)).p=1;applyT(tt)});
+document.addEventListener('input',e=>{const t=e.target;const fm=t.closest&&t.closest('form[data-form]');if(fm)saveFormDraft(fm);if(t.name==='sns'&&t.tagName==='TEXTAREA'){const c=document.getElementById('sncount');if(c)c.textContent=snCount(t.value)+' entered'}if((t.dataset&&(t.dataset.bq!==undefined||t.dataset.bb!==undefined))||t.id==='bnote'||(t.classList&&t.classList.contains('bsrch'))){bulkInput(t);return}if(!t.classList||!t.classList.contains('tsrch'))return;const tb=t.closest('.tb'),tt=tb._t;TQ[tkey(tt)]=t.value;stOf(tkey(tt)).p=1;applyT(tt)});
 document.addEventListener('change',e=>{const c=e.target.dataset.col;if(c==null)return;const t=e.target.closest('.tb')._t,st=stOf(tkey(t)),i=+c;st.h=e.target.checked?st.h.filter(x=>x!==i):[...st.h,i];saveTS();applyT(t)});
 ['click','keydown','touchstart','pointerdown'].forEach(ev=>document.addEventListener(ev,()=>{lastAct=Date.now()},{passive:true,capture:true}));
 setInterval(()=>{const c=lockCfg();if(U&&!lk&&c&&c.mins&&Date.now()-lastAct>c.mins*60000){lk=true;render()}},5000);
@@ -417,7 +423,7 @@ const ph=(p,f,o,n)=>{if(o===n)return;p.hist=[...(p.hist||[]),{ts:Date.now(),f,o,
 const phNew=p=>{p.hist=[{ts:Date.now(),f:'buy',o:null,n:p.buy,by:U.name},{ts:Date.now(),f:'price',o:null,n:p.price,by:U.name}]};
 const TZ=(()=>{try{return Intl.DateTimeFormat().resolvedOptions().timeZone}catch(e){return 'UTC'}})();
 const monKey=()=>yr+'|'+curBr;
-async function pollSync(){   // every 30s: one tiny request; fetch only what changed
+async function pollSync(){if(document.hidden)return;   // every 30s: one tiny request; fetch only what changed
   await flushQ();if(pend())return;
   if(resync){resync=false;await boot(true);return render()}   // a save was refused: start again from what the server has
   const r=await api('GET','/api/ver',null,true),nv=r.v||{},ch=Object.keys(nv).filter(k=>(nv[k]||0)!==(ver[k]||0));
@@ -601,6 +607,33 @@ function trendsCard(){const T=seriesRows(),seriesRowsFromServer=!!(seriesC&&seri
   <div class="tblw" style="margin-top:10px"><table class="nt"><tr><th>Period</th><th class="r">Stock cost</th><th class="r">Retail value</th><th class="r">Units</th><th class="r">Revenue</th><th class="r">Profit</th><th class="r">Expenses</th><th class="r">Net</th></tr>${T.slice().reverse().map(r=>`<tr><td>${esc(r.label)}</td><td class="r">${r.cost==null?'—':money(r.cost)}</td><td class="r">${r.retail==null?'—':money(r.retail)}</td><td class="r">${r.units==null?'—':nf(r.units)}</td><td class="r">${money(r.rev)}</td><td class="r">${money(r.profit)}</td><td class="r">${money(r.exp)}</td><td class="r ${r.net<0?'neg':''}">${money(r.net)}</td></tr>`).join('')}</table></div>
   <small class="mut" style="display:block;margin-top:6px">Past stock values are worked out from stock history (from the first recorded movement) at today's prices. Categories left out of the totals below are left out here too.${seriesRowsFromServer?'':' Calculated from the data on this device.'}</small></div>`}
 const bact=()=>bmine(prods).filter(p=>!p.arch);
+const snTools=()=>`<div class="row" style="justify-content:flex-start;gap:8px;margin:4px 0 8px"><button type="button" data-act="scansns">${CAM} Scan serial numbers</button><small class="mut" id="sncount">0 entered</small></div>`;
+const snCount=v=>v.split(/[\n,;]+/).map(x=>x.trim()).filter(Boolean).length;
+// ---- drafts: what you are typing is kept, so a closed screen, a refresh or a reload never loses it ----
+const DFORMS=['prod','cat','exp','stock','snedit','user','trnew'];
+const draftGet=k=>{try{return JSON.parse(localStorage.getItem('pos3_dr_'+k)||'null')}catch(e){return null}};
+const draftSet=(k,v)=>{try{localStorage.setItem('pos3_dr_'+k,JSON.stringify({...v,at:Date.now()}))}catch(e){}};
+const draftDel=k=>{try{localStorage.removeItem('pos3_dr_'+k)}catch(e){}};
+let subForm=null,draftFor='',bulkRestored=0;
+const fdKey=()=>'form:'+md+'|'+(mdx||'');
+function formValues(f){const o={};f.querySelectorAll('input,select,textarea').forEach(e=>{if(!e.name||['password','hidden','file'].includes(e.type))return;if(e.type==='checkbox')o[e.name+'|'+e.value]=e.checked;else if(e.type==='radio'){if(e.checked)o[e.name]=e.value}else o[e.name]=e.value});return o}
+function saveFormDraft(f){if(!f||!DFORMS.includes(f.dataset.form))return;const v=formValues(f);if(!Object.values(v).some(x=>x===true||(typeof x==='string'&&x.trim()))){draftDel(fdKey());return}draftSet(fdKey(),{v})}
+function restoreDraft(){const key=md&&DFORMS.includes(md)?fdKey():'';const first=key!==draftFor;draftFor=key;if(!key)return;const d=draftGet(key),f=document.querySelector('.modal form[data-form="'+md+'"]');if(!d||!d.v||!f)return;
+  f.querySelectorAll('input,select,textarea').forEach(e=>{if(!e.name||['password','hidden','file'].includes(e.type))return;if(e.type==='checkbox'){const k=e.name+'|'+e.value;if(k in d.v)e.checked=!!d.v[k]}else if(e.type==='radio'){if(d.v[e.name]!==undefined)e.checked=e.value===d.v[e.name]}else if(e.name in d.v)e.value=d.v[e.name]});
+  const ta=f.querySelector('textarea[name=sns]');if(ta){const c=document.getElementById('sncount');if(c)c.textContent=snCount(ta.value)+' entered'}
+  if(first&&!f.querySelector('.dnote')){const n=document.createElement('div');n.className='dnote';n.innerHTML='Draft restored from '+new Date(d.at).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})+' <button type="button" data-act="draftclear">Clear</button>';f.prepend(n)}}
+// ---- minimized tasks: put a screen aside, use the rest of the app, come back to it ----
+let tasks=load('pos3_tasks',[]).filter(t=>t&&t.dk&&draftGet(t.dk));
+const saveTasks=()=>{try{localStorage.setItem('pos3_tasks',JSON.stringify(tasks))}catch(e){}};
+function addTask(t){tasks=tasks.filter(x=>x.key!==t.key);tasks.push({...t,id:uid(),at:Date.now()});saveTasks()}
+const dropTask=key=>{tasks=tasks.filter(x=>x.key!==key);saveTasks()};
+function dockView(){return tasks.length&&!md&&!rc&&!doneSale?`<div class="dock">${tasks.map(t=>`<div class="tchip"><button data-act="taskopen" data-id="${t.id}"><b>${esc(t.title)}</b><small>${esc(t.sub||'')}</small></button><button class="tx" data-act="taskx" data-id="${t.id}" aria-label="Discard">✕</button></div>`).join('')}</div>`:''}
+function bulkSaveDraft(){const k='bulk:'+curBr;if(bulkTotals().n)draftSet(k,{q:bulkQ,b:bulkB,n:bulkNote});else{draftDel(k);dropTask(k)}}
+function bulkTask(){const k='bulk:'+curBr,t=bulkTotals();if(!t.n)return false;bulkSaveDraft();addTask({key:k,dk:k,kind:'bulk',title:'Bulk restock',sub:t.n+' product'+(t.n===1?'':'s')+' · '+nf(t.u)+' units'});return true}
+function minimize(){
+  if(md==='bulk'||md==='bulkreview'){if(!bulkTask()){md=null;return render()}}
+  else if(DFORMS.includes(md)){const f=document.querySelector('.modal form[data-form]');if(f)saveFormDraft(f);const key=fdKey(),dv=draftGet(key);if(dv){const te=f&&[...f.querySelectorAll('input:not([type]),input[type=text],input[type=search],textarea')].find(e=>e.value.trim()),first=te?te.value:Object.values(dv.v).find(x=>typeof x==='string'&&x.trim());addTask({key,dk:key,kind:'form',md,mdx,title:(document.querySelector('.modal h2')||{}).innerText||'Draft',sub:first?String(first).slice(0,40):''})}}
+  md=null;render()}
 // ---- this phone's display and feedback settings ----
 const PF=(k,d)=>{const v=localStorage.getItem(k);return v===null?d:v};
 const AFTER=()=>PF('pos3_after','done');
@@ -739,7 +772,7 @@ function bulkTotals(){let n=0,u=0,c=0;bulkRows().forEach(p=>{const q=parseInt(bu
 const bulkSumText=()=>{const t=bulkTotals();return t.n?`${t.n} product${t.n===1?'':'s'} · ${nf(t.u)} units · cost ${money(t.c)}`:'Enter a quantity next to the products you are restocking'};
 function bulkSum(){const e=document.getElementById('bsum');if(e)e.textContent=bulkSumText();const g=document.getElementById('bgo');if(g)g.disabled=!bulkTotals().n}
 function bulkApplyFilter(){const m=new Map(bulkRows().map(p=>[p.id,p]));document.querySelectorAll('.brow').forEach(r=>{const p=m.get(r.dataset.pid);r.style.display=p&&bulkVisible(p)?'':'none'});const e=document.getElementById('bcount');if(e)e.textContent=bulkRows().filter(bulkVisible).length+' shown'}
-function bulkInput(t){if(t.dataset.bq!==undefined)bulkQ[t.dataset.bq]=t.value;else if(t.dataset.bb!==undefined)bulkB[t.dataset.bb]=t.value;else if(t.id==='bnote')bulkNote=t.value;else{bulkS=t.value;bulkApplyFilter();return}bulkSum()}
+function bulkInput(t){if(t.dataset.bq!==undefined)bulkQ[t.dataset.bq]=t.value;else if(t.dataset.bb!==undefined)bulkB[t.dataset.bb]=t.value;else if(t.id==='bnote')bulkNote=t.value;else{bulkS=t.value;bulkApplyFilter();return}bulkSum();bulkSaveDraft()}
 function bulkFocus(){const a=document.activeElement;if(!a||!a.dataset)return null;if(a.dataset.bq!==undefined)return['[data-bq="'+a.dataset.bq+'"]',a.selectionStart];if(a.dataset.bb!==undefined)return['[data-bb="'+a.dataset.bb+'"]',a.selectionStart];if(a.id==='bnote')return['#bnote',a.selectionStart];if(a.classList.contains('bsrch'))return['.bsrch',a.selectionStart];return null}
 function bulkRefocus(f){const e=document.querySelector(f[0]);if(e){e.focus();try{e.setSelectionRange(f[1],f[1])}catch(x){}}}
 const EXC=['Rent','Transport','Salaries','Utilities','Supplies','Marketing','Other'];
@@ -780,6 +813,7 @@ let theme=load('pos2_theme','auto'),dr=false,mq='',showpw=false,lk=false,needUnl
 const applyTheme=()=>{const r=document.documentElement;if(theme==='auto')r.removeAttribute('data-theme');else r.dataset.theme=theme};
 function render(){
   MENUS={};mseq=0;
+  if(subForm&&md!==subForm.k){draftDel(subForm.key);dropTask(subForm.key);subForm=null}   // the form was saved and closed: its draft is not needed any more
   if(subBlock||offlineExpired()){$('#app').innerHTML=subBlockView();return}
   U=users.find(x=>x.id===session);C=U&&cos.find(c=>c.code===U.co);
   if(!U||!C){U=C=null;$('#app').innerHTML=authView();return}
@@ -787,7 +821,7 @@ function render(){
   if(!curBr||(curBr!=='all'&&!allowedBr().includes(curBr))||(curBr==='all'&&allowedBr().length<2))pickBr();
   if(!can(tab))tab='sell';
   const bf=md==='bulk'?bulkFocus():null;
-  $('#app').innerHTML=shell()+(dr?drawerView():'')+(doneSale?doneView():'')+(md?mdView():'')+(rc?receiptModal():'')+(sheet?sheetView():'')+(ckBusy?`<div class="ld"><div class="spin"></div>${esc(ckMsg)}</div>`:'')+(lk?lockView():'');enhance();if(bf)bulkRefocus(bf);if(lk){const pi=document.querySelector('.lock input');if(pi)pi.focus()}syncNeeds();freshKey=freshK();
+  $('#app').innerHTML=shell()+dockView()+(dr?drawerView():'')+(doneSale?doneView():'')+(md?mdView():'')+(rc?receiptModal():'')+(sheet?sheetView():'')+(ckBusy?`<div class="ld"><div class="spin"></div>${esc(ckMsg)}</div>`:'')+(lk?lockView():'');enhance();if(bf)bulkRefocus(bf);restoreDraft();document.body.classList.toggle('hasdock',!!(tasks.length&&!md&&!rc&&!doneSale));if(lk){const pi=document.querySelector('.lock input');if(pi)pi.focus()}syncNeeds();freshKey=freshK();
 }
 function authView(){
   const reg=mode==='reg',rs=mode==='reset';
@@ -987,7 +1021,7 @@ function mdView(){
     <div class="gh2">After checkout</div><div class="chips" style="--h:165">${[['done','Sale complete screen'],['rcpt','Open the receipt']].map(([v,l])=>`<button class="chip ${ao===v?'on':''}" data-act="after" data-id="${v}">${l}</button>`).join('')}</div>
     <small class="mut" style="display:block;margin-top:10px">These settings are for this phone. Vibration works on Android phones.</small></div></div>`}
   if(md==='bulk'){const rows=bulkRows(),cl=bmine(cats);
-    return `<div class="modal"><div class="card bulk" style="width:100%;max-width:560px"><div class="row" style="margin-bottom:8px"><h2 style="margin:0">Restock in bulk</h2><button data-act="closem">✕</button></div>
+    return `<div class="modal"><div class="card bulk" style="width:100%;max-width:560px"><div class="row" style="margin-bottom:8px"><h2 style="margin:0">Restock in bulk</h2><span style="display:flex;gap:6px"><button data-act="minim" aria-label="Minimize">–</button><button data-act="closem">✕</button></span></div>${bulkRestored?`<div class="dnote">Draft restored from ${new Date(bulkRestored).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})} <button data-act="bulkclear">Clear</button></div>`:''}
     <div class="row" style="gap:8px;margin-bottom:8px"><input class="bsrch" type="search" placeholder="Search name or barcode…" value="${esc(bulkS)}" style="margin:0;flex:1"><select data-change="bcat" style="width:auto;max-width:42%;margin:0"><option value="">All categories</option>${cl.map(c=>`<option value="${c.id}" ${bulkCat===c.id?'selected':''}>${esc(tc(c.name))}</option>`).join('')}</select></div>
     <div class="chips" style="--h:165;margin:0 0 6px">${[['all','All'],['low','Low stock'],['qty','With quantity']].map(([v,l])=>`<button class="chip ${bulkF===v?'on':''}" data-act="bfilter" data-id="${v}">${l}</button>`).join('')}<small class="mut" id="bcount" style="align-self:center;margin-left:auto">${rows.filter(bulkVisible).length} shown</small></div>
     <div class="bh"><span>Product</span><span>Add qty</span><span>Buy price</span></div>
@@ -995,9 +1029,9 @@ function mdView(){
     <small class="mut" style="display:block;margin:6px 0">Items tracked by serial number / IMEI (phones) are added one at a time with <b>+ Stock</b>.</small>
     <input id="bnote" placeholder="Supplier or invoice number (optional)" value="${esc(bulkNote)}" style="margin:6px 0">
     <div id="bsum" class="bsum">${bulkSumText()}</div>
-    <div class="row" style="margin-top:8px"><button data-act="closem">Cancel</button><button class="pri" id="bgo" data-act="bulkgo" ${bulkTotals().n?'':'disabled'}>Review ›</button></div></div></div>`}
+    <div class="row" style="margin-top:8px;gap:8px"><button data-act="closem">Cancel</button><button data-act="bulkdraft">Save draft</button><button class="pri" id="bgo" data-act="bulkgo" ${bulkTotals().n?'':'disabled'}>Review ›</button></div></div></div>`}
   if(md==='bulkreview'){const items=bulkRows().map(p=>({p,q:parseInt(bulkQ[p.id])||0})).filter(x=>x.q>0),T=bulkTotals();
-    return `<div class="modal"><div class="card bulk" style="width:100%;max-width:560px"><div class="row" style="margin-bottom:8px"><h2 style="margin:0">Review restock</h2><button data-act="closem">✕</button></div>
+    return `<div class="modal"><div class="card bulk" style="width:100%;max-width:560px"><div class="row" style="margin-bottom:8px"><h2 style="margin:0">Review restock</h2><span style="display:flex;gap:6px"><button data-act="minim" aria-label="Minimize">–</button><button data-act="closem">✕</button></span></div>
     <small class="mut" style="display:block;margin-bottom:8px">Check each line. Nothing is saved until you confirm.</small>
     <div class="rh"><span>Product</span><span>Stock</span><span>Cost</span></div>
     <div class="blist">${items.map(({p,q})=>{const nb=bulkBuy(p),chg=nb!==p.buy,pc=p.buy>0?(nb-p.buy)/p.buy:0,big=q>Math.max(100,p.stock*5),bigp=chg&&Math.abs(pc)>.25;
@@ -1088,7 +1122,7 @@ function mdView(){
   if(md==='waphone'){t='Send receipt on WhatsApp';b=`<label>Customer's WhatsApp number</label><div class="pw"><input name="phone" type="tel" required autofocus placeholder="0712 345 678">${CONTACTBTN('','input[name=phone]')}</div><label class="chk"><input type="checkbox" name="save" checked> Save this number on the receipt</label>`}
   if(md==='wacfg'){t='WhatsApp settings';b=`<label>Send receipts as</label><select name="mode"><option value="img" ${waMode()==='img'?'selected':''}>A picture of the receipt</option><option value="txt" ${waMode()==='txt'?'selected':''}>Text</option></select><label>Your country code</label><input name="cc" value="${esc(CC())}" inputmode="numeric" required><p class="mut" style="margin:0">Numbers that start with 0 get this code put in front (Kenya is 254). Numbers that already start with + or the country code are left as they are. These settings are for this phone. A picture opens your phone's share sheet: choose WhatsApp, then the customer. (WhatsApp cannot pick the customer for a picture automatically.)</p>`}
   if(md==='recview'){t='Show recovery code';b=`<p class="mut" style="margin-top:0">Type your admin password to see the recovery code. It is the only way to reset a forgotten admin password, so keep it somewhere safe.</p><label>Admin password</label>${PWF('pass')}`}
-  if(md==='snedit'){const p=prods.find(x=>x.id===mdx);if(!p||!p.ser)return '';t='Edit units · '+dn(p);b=`<p class="mut" style="margin-top:0">${nf((p.sns||[]).length)} units in stock. Tick units to remove them, and/or add new units below.</p><div class="tblw" style="max-height:30vh;overflow:auto"><table class="nt">${(p.sns||[]).map((sn,i)=>`<tr><td><input type="checkbox" name="r_${i}" value="${esc(sn)}"></td><td>${esc(sn)}</td></tr>`).join('')||'<tr><td>No units in stock.</td></tr>'}</table></div><label>Add serial numbers / IMEIs (one per line)</label><textarea name="sns" rows="3"></textarea><label>Reason</label><select name="why">${['Count correction','Damaged','Lost or stolen','Other'].map(x=>`<option>${x}</option>`).join('')}</select>`}
+  if(md==='snedit'){const p=prods.find(x=>x.id===mdx);if(!p||!p.ser)return '';t='Edit units · '+dn(p);b=`<p class="mut" style="margin-top:0">${nf((p.sns||[]).length)} units in stock. Tick units to remove them, and/or add new units below.</p><div class="tblw" style="max-height:30vh;overflow:auto"><table class="nt">${(p.sns||[]).map((sn,i)=>`<tr><td><input type="checkbox" name="r_${i}" value="${esc(sn)}"></td><td>${esc(sn)}</td></tr>`).join('')||'<tr><td>No units in stock.</td></tr>'}</table></div><label>Add serial numbers / IMEIs (one per line)</label><textarea name="sns" rows="3"></textarea>${snTools()}<label>Reason</label><select name="why">${['Count correction','Damaged','Lost or stolen','Other'].map(x=>`<option>${x}</option>`).join('')}</select>`}
   if(md==='sedit'){const sl=sales.find(x=>x.id===mdx)||{},c=sl.cust||{};t='Edit receipt #'+rn(sl.no||0);b=`<label>Customer name</label><input name="name" value="${esc(c.name||'')}"><label>Customer phone</label><input name="phone" type="tel" value="${esc(c.phone||'')}"><label>Note</label><input name="note" value="${esc(c.note||'')}">${(sl.pays||[]).map((p,i)=>p.m==='Credit'?`<p class="mut" style="margin:6px 0">Payment ${i+1}: ${money(p.amt)} on account (cannot be changed here)</p>`:`<div class="row" style="gap:8px;align-items:flex-start"><div style="flex:1"><label>Payment ${i+1}: ${money(p.amt)}</label><select name="m${i}">${PAY.filter(x=>x[0]!=='Credit').map(x=>`<option ${x[0]===p.m?'selected':''}>${x[0]}</option>`).join('')}</select></div><div style="flex:1"><label>Transaction code</label><input name="r${i}" value="${esc(p.ref||'')}"></div></div>`).join('')}<p class="mut" style="margin-bottom:0">Items and amounts cannot be changed here. To correct them, refund or delete the receipt.</p>`}
   if(md==='exp'){t='Add expense';b=`<label>Date</label><input name="date" type="date" value="${day(Date.now())}" required><label>Category</label><select name="cat">${EXC.map(c=>`<option>${c}</option>`).join('')}</select><label>Amount</label><input name="amt" type="number" min="0" step="0.01" required autofocus><label>Note (optional)</label><input name="note">`}
   if(md==='adj'){const P=bmine(prods).filter(p=>!p.ser),sp=P.find(p=>p.id===mdx)||P[0];t='Edit stock number';b=`<p class="mut" style="margin-top:0">Type the number that is really on the shelf. The difference is recorded in stock history.</p><label>Product</label><select name="id" data-change="sp">${P.map(p=>`<option value="${p.id}" ${sp&&p.id===sp.id?'selected':''}>${esc(dn(p))} (${nf(p.stock)})</option>`).join('')}</select><label>Actual count now</label><input name="cnt" type="number" min="0" value="${sp?sp.stock:''}" required autofocus><label>Reason</label><select name="why">${['Count correction','Damaged','Expired','Lost or stolen','Other'].map(x=>`<option>${x}</option>`).join('')}</select>`}
@@ -1100,11 +1134,11 @@ function mdView(){
     ${L.length?`<div class="tblw"><table><tr><th>Product</th><th>Barcode</th>${xth('prod')}<th>Buy</th><th>Sell</th><th class="r">Stock</th><th></th></tr>${L.map(p=>`<tr class="cr" style="--h:${hueOf(c.id)}"><td>${esc(tc(p.name))}</td><td><input data-change="pe" data-f="code" data-id="${p.id}" value="${esc(p.code||'')}" style="width:130px"></td>${xtd('prod',p)}<td><input type="number" min="0" step="0.01" value="${p.buy}" data-change="pe" data-f="buy" data-id="${p.id}"></td><td><input type="number" min="0" step="0.01" value="${p.price}" data-change="pe" data-f="price" data-id="${p.id}"></td><td class="r ${p.stock<1?'out':p.stock<=5?'low':''}">${nf(p.stock)}${can('history')?` <button data-act="open" data-id="${p.ser?'snedit':'adj'}" data-x="${p.id}" style="height:26px;padding:0 8px">Edit</button>`:''}</td><td class="r" style="white-space:nowrap">${acts(`<button data-act="open" data-id="prodedit" data-x="${p.id}">Edit</button>`,dn(p),[{l:'Photo',a:'open',id:'pphoto',x:p.id},{l:'Price history',a:'phist',id:p.id},can('branches')&&branches.length>1&&{l:'Copy to another branch',a:'open',id:'copycat',x:p.id},{l:'Archive product',a:'arch',id:p.id},{l:'Delete product',a:'delprod',id:p.id,c:'del'}])}</td></tr>`).join('')}</table></div>`:'<p class="mut">No products in this category yet.</p>'}
     <div class="row" style="margin-top:12px"><button data-act="open" data-id="prod" data-x="${c.id}">+ Product</button><button data-act="closem">Close</button></div></div></div>`}
   if(md==='cat'){t='New category';b='<label>Category name</label><input name="name" placeholder="e.g. Beverages" required autofocus>'+xin(FLD('cat'),{})}
-  if(md==='prod'){t='Add product';b=`<label>Category</label><select name="cat">${G.map(c=>`<option value="${c.id}" ${c.id===mdx?'selected':''}>${esc(tc(c.name))}</option>`).join('')}</select><label>Product name</label><input name="name" required autofocus><label>Barcode (optional)</label><div class="pw"><input id="pcode" name="code" autocomplete="off"><button type="button" data-act="scanfield" data-id="pcode" aria-label="Scan barcode">${CAM}</button></div><div class="row"><div><label>Buying price</label><input name="buy" type="number" min="0" step="0.01" required></div><div><label>Selling price</label><input name="price" type="number" min="0" step="0.01" required></div></div><label>Opening stock</label><input name="stock" type="number" min="0" value="0" required><label class="chk"><input type="checkbox" name="ser" data-input="sertog"> Track serial numbers / IMEI (phones, TVs, woofers…)</label><div id="serbox" style="display:none"><label>Serial numbers / IMEIs in stock (one per line)</label><textarea name="sns" rows="4"></textarea></div>${xin(FLD('prod'),{})}`}
-  if(md==='stock'){const sp=P.find(p=>p.id===mdx)||P[0];t='Add stock';b=`${sp?`<div class="dcard" style="margin-bottom:10px">${catTag(sp.cat)} <b>${esc(tc(sp.name))}</b><br><small class="mut">Current stock: ${nf(sp.stock)}</small></div>`:''}<label>Product</label><select name="id" data-change="sp">${P.map(p=>`<option value="${p.id}" ${sp&&p.id===sp.id?'selected':''}>${esc(dn(p))} (${nf(p.stock)})</option>`).join('')}</select>${sp&&sp.ser?'<label>Serial numbers / IMEIs to add (one per line)</label><textarea name="sns" rows="5" required autofocus></textarea>':'<label>Quantity to add</label><input name="qty" type="number" min="1" required autofocus>'}`}
+  if(md==='prod'){t='Add product';b=`<label>Category</label><select name="cat">${G.map(c=>`<option value="${c.id}" ${c.id===mdx?'selected':''}>${esc(tc(c.name))}</option>`).join('')}</select><label>Product name</label><input name="name" required autofocus><label>Barcode (optional)</label><div class="pw"><input id="pcode" name="code" autocomplete="off"><button type="button" data-act="scanfield" data-id="pcode" aria-label="Scan barcode">${CAM}</button></div><div class="row"><div><label>Buying price</label><input name="buy" type="number" min="0" step="0.01" required></div><div><label>Selling price</label><input name="price" type="number" min="0" step="0.01" required></div></div><label>Opening stock</label><input name="stock" type="number" min="0" value="0" required><label class="chk"><input type="checkbox" name="ser" data-input="sertog"> Track serial numbers / IMEI (phones, TVs, woofers…)</label><div id="serbox" style="display:none"><label>Serial numbers / IMEIs in stock (one per line)</label><textarea name="sns" rows="4"></textarea>${snTools()}</div>${xin(FLD('prod'),{})}`}
+  if(md==='stock'){const sp=P.find(p=>p.id===mdx)||P[0];t='Add stock';b=`${sp?`<div class="dcard" style="margin-bottom:10px">${catTag(sp.cat)} <b>${esc(tc(sp.name))}</b><br><small class="mut">Current stock: ${nf(sp.stock)}</small></div>`:''}<label>Product</label><select name="id" data-change="sp">${P.map(p=>`<option value="${p.id}" ${sp&&p.id===sp.id?'selected':''}>${esc(dn(p))} (${nf(p.stock)})</option>`).join('')}</select>${sp&&sp.ser?'<label>Serial numbers / IMEIs to add (one per line)</label><textarea name="sns" rows="5" required autofocus></textarea>'+snTools():'<label>Quantity to add</label><input name="qty" type="number" min="1" required autofocus>'}`}
   if(md==='user'){t='Register user';b=`<label>Full name</label><input name="name" required autofocus><label>Username</label><input name="user" required><label>Password</label><div class="pw"><input name="pass" type="${showpw?'text':'password'}" data-pw minlength="4" required><button type="button" data-act="showpw" aria-label="Show or hide password">${showpw?EYEOFF:EYE}</button></div><label>Role</label><select name="role"><option value="cashier">Cashier – sell, add stock</option><option value="manager">Manager – + products, categories, reports</option><option value="admin">Admin – everything incl. users</option></select><label>Branch access (not needed for admins)</label>${BRCK(curBr==='all'?[]:[curBr])}`}
   if(md==='sdate'){const sl=sales.find(x=>x.id===mdx)||{ts:Date.now(),no:''};t='Change date · Receipt #'+sl.no;b=`<label>Date &amp; time</label><input type="datetime-local" name="dt" value="${dtv(sl.ts)}" required autofocus>`}
-  return `<div class="modal"><div class="card" style="width:100%;max-width:420px"><div class="row" style="margin-bottom:10px"><h2 style="margin:0">${t}</h2><button data-act="closem">✕</button></div><form data-form="${md}">${b}<div class="err">${esc(err)}</div><div class="row"><button type="button" data-act="closem">Cancel</button><button class="pri">Save</button></div></form></div></div>`;
+  return `<div class="modal"><div class="card" style="width:100%;max-width:420px"><div class="row" style="margin-bottom:10px"><h2 style="margin:0">${t}</h2>${DFORMS.includes(md)?'<span style="display:flex;gap:6px"><button data-act="minim" aria-label="Minimize">–</button><button data-act="closem">✕</button></span>':'<button data-act="closem">✕</button>'}</div><form data-form="${md}">${b}<div class="err">${esc(err)}</div><div class="row"><button type="button" data-act="closem">Cancel</button><button class="pri">Save</button></div></form></div></div>`;
 }
 function receiptModal(){
   const s=sales.find(x=>x.id===rc);if(!s)return'';const o=RC();
@@ -1112,6 +1146,8 @@ function receiptModal(){
   <div class="row noprint"><button data-act="closer">Close</button><button data-act="wasend" data-id="${s.id}">💬 WhatsApp</button><button class="pri" data-act="print">🖨 Print receipt</button></div></div></div>`;
 }
 
+document.addEventListener('click',e=>{if(!(e.target.closest&&e.target.closest('.cfm')))subForm=null},true);
+document.addEventListener('submit',e=>{const k=e.target.dataset&&e.target.dataset.form;if(k&&DFORMS.includes(k))subForm={k,key:fdKey()}},true);
 document.addEventListener('submit',async e=>{
   e.preventDefault();const k=e.target.dataset.form,d=Object.fromEntries(new FormData(e.target));err='';
   if(k==='login'||k==='reg')needUnlock=false;
@@ -1207,7 +1243,7 @@ document.addEventListener('submit',async e=>{
   render();
 });
 document.addEventListener('change',e=>{
-  const t=e.target,c=t.dataset.change,id=t.dataset.id;if(!c)return;
+  const t=e.target,c=t.dataset.change,id=t.dataset.id;const fm=t.closest&&t.closest('form[data-form]');if(fm)saveFormDraft(fm);if(!c)return;
   if(c==='pfile'){photoPick(t);return}
   if(c==='rscat'){rsCat=t.value;render();return}
   if(c==='bcat'){bulkCat=t.value;bulkApplyFilter();return}
@@ -1242,6 +1278,7 @@ document.addEventListener('click',e=>{
   if(e.target.classList.contains('modal')){if(md==='rec')return;if(md)md=null;else rc=null;return render()}
   const b=e.target.closest('[data-act]');if(!b)return;e.preventDefault();
   const a=b.dataset.act,id=b.dataset.id;if(TAP.has(a))haptic('tap');
+  if(a==='closem'&&(md==='bulk'||md==='bulkreview')&&bulkTask())toast('Saved as a draft. Resume it from the bar at the bottom.');
   if(a==='menu'){sheet=MENUS[b.dataset.m]||null;render();return}
   if(sheet){sheet=null;if(a==='closesheet'){render();return}render()}
   if(a==='mode'){mode=mode==='login'?'reg':'login';err=''}
@@ -1375,9 +1412,17 @@ document.addEventListener('click',e=>{
   if(a==='trempty'&&can('users'))return ask('Empty the whole trash bin? Everything in it is deleted for good.',async()=>{await api('POST','/api/trash/empty');trashItems=[];audit('Trash emptied','');toast('Trash emptied')});
   if(a==='rssel'){if(rsSel.has(id))rsSel.delete(id);else rsSel.add(id)}
   if(a==='rsselall'){const L=restockRows().filter(x=>!x.p.ser),all=L.length&&L.every(x=>rsSel.has(x.p.id));L.forEach(x=>{if(all)rsSel.delete(x.p.id);else rsSel.add(x.p.id)})}
-  if(a==='bulkopen'&&can('stock')){bulkQ={};bulkB={};bulkS='';bulkCat='';bulkNote='';bulkF='all';
+  if(a==='bulkopen'&&can('stock')){const dk='bulk:'+curBr,d0=draftGet(dk);bulkQ={};bulkB={};bulkS='';bulkCat='';bulkNote='';bulkF='all';bulkRestored=0;
+    if(d0){bulkQ={...d0.q};bulkB={...d0.b};bulkNote=d0.n||'';bulkRestored=d0.at}
     if(b.dataset.from==='rs'){restockRows().filter(x=>rsSel.has(x.p.id)&&!x.p.ser).forEach(x=>{bulkQ[x.p.id]=String(Math.max(1,x.need))});bulkF='qty'}
-    dr=false;md='bulk'}
+    dropTask(dk);dr=false;md='bulk'}
+  if(a==='bulkdraft'){if(bulkTask()){md=null;toast('Draft saved. Resume it from the bar at the bottom.')}else toast('Enter a quantity first','warn')}
+  if(a==='bulkclear'){bulkQ={};bulkB={};bulkNote='';bulkRestored=0;draftDel('bulk:'+curBr);dropTask('bulk:'+curBr)}
+  if(a==='minim'){minimize();return}
+  if(a==='taskopen'){const t=tasks.find(x=>x.id===id);if(t){tasks=tasks.filter(x=>x.id!==id);saveTasks();dr=false;if(t.kind==='bulk'){const d0=draftGet(t.dk);if(d0){bulkQ={...d0.q};bulkB={...d0.b};bulkNote=d0.n||''}bulkS='';bulkCat='';bulkF='all';bulkRestored=0;md='bulk'}else{md=t.md;mdx=t.mdx}}}
+  if(a==='taskx'){const t=tasks.find(x=>x.id===id);if(t){draftDel(t.dk);if(t.kind==='bulk'){bulkQ={};bulkB={};bulkNote=''}dropTask(t.key)}}
+  if(a==='draftclear'){draftDel(fdKey());const f=document.querySelector('.modal form[data-form]');if(f){f.reset();const n=f.querySelector('.dnote');if(n)n.remove();const c=document.getElementById('sncount');if(c)c.textContent='0 entered'}dropTask(fdKey());draftFor='';return}
+  if(a==='scansns'){const ta=document.querySelector('.modal textarea[name=sns]');if(!ta)return;scan(code=>{const have=ta.value.split(/[\n,;]+/).map(x=>x.trim()).filter(Boolean);if(have.includes(code)||allSns().has(code)){beep('bad');haptic('warn');toast((have.includes(code)?'Already in the list: ':'Already in stock: ')+code,'warn');return}ta.value=(ta.value.trim()?ta.value.replace(/\s+$/,'')+'\n':'')+code;beep('ok');haptic('tap');ta.dispatchEvent(new Event('input',{bubbles:true}))},{multi:true});return}
   if(a==='bfilter')bulkF=id;
   if(a==='bulkgo'&&can('stock')){if(!bulkTotals().n)return toast('Enter a quantity for at least one product','warn');md='bulkreview'}
   if(a==='bulkback')md='bulk';
@@ -1387,7 +1432,7 @@ document.addEventListener('click',e=>{
     const T=bulkTotals(),ms=[],note=(bulkNote||'').trim();
     items.forEach(({p,q})=>{const nb=bulkBuy(p);if(nb!==p.buy){ph(p,'buy',p.buy,nb);p.buy=nb}p.stock+=q;ms.push(mv(p,q,'add','Bulk restock',note))});
     save(K.p,prods);rec('moves',ms);audit('Bulk restock',T.n+' products, +'+T.u+' units'+(note?' · '+note:''));
-    md=null;bulkQ={};bulkB={};bulkNote='';rsSel.clear();haptic('ok');toast('Stock added to '+T.n+' product'+(T.n===1?'':'s')+' (+'+nf(T.u)+' units)')}
+    md=null;bulkQ={};bulkB={};bulkNote='';bulkRestored=0;draftDel('bulk:'+curBr);dropTask('bulk:'+curBr);rsSel.clear();haptic('ok');toast('Stock added to '+T.n+' product'+(T.n===1?'':'s')+' (+'+nf(T.u)+' units)')}
   if(a==='rscover')rsCover=+id;
   if(a==='rslead')rsLead=+id;
   if(a==='rsall')rsAll=!rsAll;
@@ -1421,7 +1466,7 @@ applyTheme();
 render();
 if(token)applyFs();setTimeout(hideSplash,10000);
 boot().then(render).catch(e=>{if(e.sub)return render();if(!e.net){token='';try{localStorage.removeItem('pos3_token')}catch(x){}}render()}).finally(hideSplash);
-window.addEventListener('online',()=>{if(token)boot(true).then(render).catch(()=>render())});window.addEventListener('offline',()=>render());
+window.addEventListener('online',()=>{if(token)flushQ().then(()=>pollSync()).then(render).catch(()=>render())});   // back online: send what is waiting and fetch only what changed (no full reload)window.addEventListener('offline',()=>render());
 setInterval(()=>{if(token&&pend()&&navigator.onLine)flushQ().then(()=>render())},20000);
 if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{});
 setInterval(()=>{if(token&&U&&!md&&!rc&&!dr&&!lk&&!document.querySelector('.cfm')&&!['INPUT','SELECT'].includes(document.activeElement.tagName))pollSync().catch(()=>{})},30000);
