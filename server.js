@@ -109,6 +109,7 @@ app.use('/api', (q, s, n) => {
       if (m === 'PUT' && VKEY[p]) ks = [VKEY[p]];
       else if (m === 'DELETE' && /^\/api\/(prods|cats|expenses)\//.test(p)) ks = [p.split('/')[2]];
       else if (p.startsWith('/api/sales/')) ks = ['salesx'];
+      else if (p === '/api/logs/delete') ks = ['org'];
       else if (p.startsWith('/api/trash')) ks = ['prods', 'cats', 'expenses', 'salesx'];
       else if (p.startsWith('/api/photo/')) ks = ['photos'];
       else if (p.startsWith('/api/dupes')) ks = ['salesx'];
@@ -140,11 +141,46 @@ app.post('/api/register', wrap(async (q, s) => {
   const u = await User.create({ id: uid(), co: code, user, name: String(d.user).trim(), role: 'admin', br: [], h: await bcrypt.hash(String(d.pass), 10) });
   s.json({ token: tok(u), recovery });
 }));
+// ---------- sign-in activity in the audit log ----------
+const clientInfo = q => {
+  const ua = String(q.headers && q.headers['user-agent'] || '');
+  const os = /Android/.test(ua) ? 'Android' : /iPhone|iPad/.test(ua) ? 'iOS' : /Windows/.test(ua) ? 'Windows' : /Mac OS/.test(ua) ? 'Mac' : /Linux/.test(ua) ? 'Linux' : 'Unknown device';
+  const br = /Edg\//.test(ua) ? 'Edge' : /OPR\/|Opera/.test(ua) ? 'Opera' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : 'browser';
+  const ip = String(q.headers && q.headers['x-forwarded-for'] || q.ip || '').split(',')[0].trim();
+  return os + ' · ' + br + (ip ? ' · ' + ip : '');
+};
+async function logEvent(q, u, act, extra) {   // who, what, from which device; a problem here never blocks the action itself
+  try { await Log.create({ id: uid(), co: u.co, br: (u.br && u.br[0]) || '', ts: Date.now(), by: u.name || u.user, act, detail: clientInfo(q) + (extra ? ' · ' + extra : '') }); } catch (e) {}
+}
 app.post('/api/login', wrap(async (q, s) => {
   const d = q.body;
   const u = await User.findOne({ co: String(d.code || '').trim().toUpperCase(), user: String(d.user || '').trim().toLowerCase() });
-  if (!u || !(await bcrypt.compare(String(d.pass || ''), u.h))) fail(401, 'Invalid company code, username or password.');
+  if (!u || !(await bcrypt.compare(String(d.pass || ''), u.h))) {
+    if (u && (await Log.countDocuments({ co: u.co, by: u.name || u.user, act: 'Failed login', ts: { $gt: Date.now() - 600000 } })) < 10) await logEvent(q, u, 'Failed login');   // only for real users, and not endlessly
+    fail(401, 'Invalid company code, username or password.');
+  }
+  await logEvent(q, u, 'Login');
   s.json({ token: tok(u) });
+}));
+
+app.post('/api/logout', auth, wrap(async (q, s) => { await logEvent(q, q.u, 'Logout'); s.json({ ok: 1 }); }));
+
+// ---------- deleting audit log entries: admin only, needs the admin's password, and the deletion itself is always recorded ----------
+const delTries = {};
+app.post('/api/logs/delete', auth, need('admin'), wrap(async (q, s) => {
+  const d = q.body || {}, key = q.u.id, tr = delTries[key] = (delTries[key] || []).filter(x => Date.now() - x < 900000);
+  if (tr.length >= 5) fail(429, 'Too many wrong passwords. Try again in 15 minutes.');
+  const me = await User.findOne({ co: q.u.co, id: q.u.id });
+  if (!me || !(await bcrypt.compare(String(d.password || ''), me.h))) { tr.push(Date.now()); await logEvent(q, q.u, 'Wrong password when deleting audit log entries'); fail(403, 'Wrong password.'); }
+  delTries[key] = [];
+  const f = { co: q.u.co }; let how;
+  if (Array.isArray(d.ids)) { f.id = { $in: d.ids.slice(0, 5000).map(String) }; how = 'selected'; }
+  else if (Number(d.before) > 0) { f.ts = { $lt: Number(d.before) }; how = 'older than ' + new Date(Number(d.before)).toISOString().slice(0, 10); }
+  else if (d.all === true) how = 'all';
+  else fail(400, 'Choose what to delete.');
+  const r = await Log.deleteMany(f), n = (r && r.deletedCount) || 0;
+  await logEvent(q, q.u, 'Audit log entries deleted', n + ' (' + how + ')');
+  s.json({ ok: 1, n });
 }));
 
 // ---------- data ----------
@@ -349,6 +385,15 @@ app.patch('/api/company', auth, need('admin'), wrap(async (q, s) => {   // curre
   await Company.updateOne({ code: q.u.co }, { $set: { cur } }); s.json({ ok: 1, cur });
 }));
 
+app.patch('/api/company/details', auth, need('admin'), wrap(async (q, s) => {   // name, location, telephone, motto (the company code is the login key and stays)
+  const b = q.body || {}, nv = { name: String(b.name || '').trim().slice(0, 80), loc: String(b.loc || '').trim().slice(0, 120), phone: String(b.phone || '').trim().slice(0, 30), motto: String(b.motto || '').trim().slice(0, 120) };
+  if (!nv.name) fail(400, 'Enter the company name.');
+  const old = await Company.findOne({ code: q.u.co }).select('name loc phone motto').lean() || {};
+  await Company.updateOne({ code: q.u.co }, { $set: nv });
+  const ch = [['name', 'name'], ['loc', 'location'], ['phone', 'telephone'], ['motto', 'motto']].filter(([k]) => (old[k] || '') !== nv[k]).map(x => x[1]);
+  if (ch.length) await logEvent(q, q.u, 'Company details changed', ch.join(', '));
+  s.json({ ok: 1, ...nv });
+}));
 app.patch('/api/company/receipt', auth, need('admin'), wrap(async (q, s) => {   // receipt design
   const d = q.body.rcpt || {}, B = x => !!x;
   const rc = { logo: d.logo === 'builtin' ? 'builtin' : typeof d.logo === 'string' && /^data:image\/(png|jpeg|webp);base64,/.test(d.logo) && d.logo.length <= 160000 ? d.logo : '', bw: B(d.bw),
@@ -558,7 +603,7 @@ app.post('/api/reset', wrap(async (q, s) => {   // forgot password: company code
   const c = await Company.findOne({ code }), u = await User.findOne({ co: code, user });
   if (!c || !c.rh || !u || !(await bcrypt.compare(String(d.recovery || '').trim().toUpperCase(), c.rh))) fail(401, 'Company code, username or recovery code is wrong.');
   if (String(d.pass || '').length < 4) fail(400, 'Password must be at least 4 characters.');
-  await User.updateOne({ co: code, id: u.id }, { h: await bcrypt.hash(String(d.pass), 10) }); s.json({ ok: 1 });
+  await User.updateOne({ co: code, id: u.id }, { h: await bcrypt.hash(String(d.pass), 10) }); await logEvent(q, u, 'Password reset with the recovery code'); s.json({ ok: 1 });
 }));
 app.post('/api/recovery/show', auth, need('admin'), wrap(async (q, s) => {   // admin looks at the recovery code again (password required)
   const key = 'rcv' + q.u.id, t = tries[key] = (tries[key] || []).filter(x => Date.now() - x < 900000);
