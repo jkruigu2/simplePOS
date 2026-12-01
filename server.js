@@ -227,6 +227,16 @@ app.get('/api/col/:c', auth, wrap(async (q, s) => {   // one whole collection (p
   const f = { ...scope(q) }; if (q.params.c === 'expenses') f.ts = { $gte: Number(q.query.from) || 0 };
   s.json({ docs: await m.find(f).select('-_id').lean(), now });
 }));
+app.get('/api/daily', auth, need('admin', 'manager'), wrap(async (q, s) => {   // sales and profit per calendar day (for the 0-10 rating graph and the forecast)
+  const tz = String(q.query.tz || 'UTC'), f = { ...scope(q) }, rng = { ts: { $gte: Number(q.query.from) || 0, $lt: Number(q.query.to) || Date.now() + 1 } };
+  if (q.query.br && q.query.br !== 'all') { if (!okBr(q, q.query.br)) fail(403, 'Not allowed'); f.br = q.query.br; }
+  let rows;
+  try {
+    rows = await Sale.aggregate([{ $match: { ...f, ...rng } }, { $group: { _id: '$id', ts: { $first: '$ts' }, total: { $first: '$total' }, profit: { $first: '$profit' } } },
+      { $group: { _id: { $dateToString: { format: '%Y-%m-%d', date: { $toDate: '$ts' }, timezone: tz } }, n: { $sum: 1 }, rev: { $sum: '$total' }, profit: { $sum: '$profit' } } }]);
+  } catch (e) { fail(400, 'Could not work out the daily totals.'); }
+  s.json({ days: rows.map(x => ({ d: x._id, n: x.n, rev: x.rev, profit: x.profit })) });
+}));
 app.get('/api/series', auth, need('admin', 'manager'), wrap(async (q, s) => {   // sales, expenses and stock movements per week / month / year (for the stock report graphs)
   const unit = ['week', 'month', 'year'].includes(q.query.bucket) ? q.query.bucket : 'month', tz = String(q.query.tz || 'UTC');
   const f = { ...scope(q) }, rng = { ts: { $gte: Number(q.query.from) || 0, $lt: Number(q.query.to) || Date.now() + 1 } };

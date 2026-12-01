@@ -121,6 +121,13 @@ tr.exm td{opacity:.5}
 .tchip button{border:0;background:none;height:auto;box-shadow:none;border-radius:0}.tchip>button:first-child{padding:8px 12px;text-align:left}.tchip small{display:block;color:var(--mut)}.tchip .tx{padding:0 12px;color:var(--mut)}
 body.hasdock .wrap{padding-bottom:178px}
 .actbad{color:var(--bad);font-weight:600}
+.calc{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}.bcalc{margin:8px 0}
+.cs{background:var(--soft);border-radius:10px;padding:8px 10px}.cs span{display:block;font-size:calc(12px*var(--fs,1));color:var(--mut)}.cs b{font-size:calc(17px*var(--fs,1))}.cs.neg b{color:var(--bad)}.cs.pos b{color:var(--pri)}
+.legend{display:flex;gap:3px;align-items:center;margin:6px 0}.legend i{width:20px;height:10px;border-radius:2px;display:inline-block}
+.rtsel{margin-top:8px;min-height:22px}.rpill{display:inline-block;min-width:28px;text-align:center;border-radius:99px;color:#fff;font-weight:700;padding:1px 8px}
+.bar{height:12px;border-radius:99px;background:var(--bd);overflow:hidden;margin:8px 0}.bar i{display:block;height:100%;background:var(--pri);border-radius:99px}
+.why{margin:0;padding-left:18px}.why li{margin:4px 0}
+.stats.three{grid-template-columns:1fr}@media(min-width:760px){.stats.three{grid-template-columns:repeat(3,1fr)}}
 /* ===== bulk restock ===== */
 .rh,.rrow{display:grid;grid-template-columns:1fr 92px 96px;gap:8px;align-items:center}
 .rh{font-size:calc(12px*var(--fs,1));text-transform:uppercase;letter-spacing:.05em;color:var(--mut);padding:2px 0}
@@ -212,7 +219,9 @@ const APPEND=['/api/sales','/api/moves','/api/logs','/api/rets','/api/ledger'],U
 const pend=()=>load('pos3_q',[]).length;
 const pill=()=>navigator.onLine&&!pend()?'':`<span class="badge" style="background:var(--warn);color:#fff">${navigator.onLine?'Syncing '+pend():'Offline'+(pend()?' · '+pend()+' waiting':'')}</span>`;
 function cacheState(){try{localStorage.setItem('pos3_cache',JSON.stringify({cos,users,cats,prods,sales,expenses,moves,logs,rets,branches,custs,lays,bals,subinfo,trf,bnames,session,sync:lastSync}))}catch(e){}}
-async function raw(m,p,b){let r;try{r=await fetch((window.POS_API||'')+p,{method:m,headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},body:b?JSON.stringify(b):undefined})}catch(x){const e=new Error('You are offline - connect to the internet and try again');e.net=true;throw e}
+let inflight=0;
+async function raw(m,p,b){inflight++;try{return await raw0(m,p,b)}finally{inflight--}}
+async function raw0(m,p,b){let r;try{r=await fetch((window.POS_API||'')+p,{method:m,headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},body:b?JSON.stringify(b):undefined})}catch(x){const e=new Error('You are offline - connect to the internet and try again');e.net=true;throw e}
   const j=await r.json().catch(()=>({}));if(r.status===402&&j.code==='SUB_EXPIRED'){subBlock={sub:j.sub||{},contact:j.contact||''};const e=new Error(j.error||'Subscription expired');e.sub=true;setTimeout(render,0);throw e}
   if(!r.ok)throw new Error(j.error||(r.status===404||r.status===405?'Server is missing this feature - deploy the latest server.js':'Request failed ('+r.status+')'));return j}
 function enqueue(m,p,b){let q=load('pos3_q',[]);
@@ -348,7 +357,7 @@ function scan(cb,opt){const multi=!!(opt&&opt.multi);
 const findCode=v=>{v=String(v).trim().toLowerCase();return v&&bact().find(x=>x.code&&x.code.toLowerCase()===v)};
 const lockKey=()=>'pos3_lock_'+(U?U.id:'');
 const lockCfg=()=>U?load(lockKey(),null):null;
-function lockView(){return `<div class="lock"><form data-form="unlock" class="card" style="width:100%;max-width:340px"><div class="ctr"><div class="logo">🔒</div><h2>Locked</h2><p class="mut" style="margin:0 0 12px">${esc(U.name)} — enter your PIN</p></div><input name="pin" type="password" inputmode="numeric" maxlength="6" placeholder="PIN" autocomplete="off" required><div class="err">${esc(err)}</div><button class="pri" style="width:100%">Unlock</button><p class="ctr" style="margin:12px 0 0"><a href="#" data-act="logout">Log out instead</a></p></form></div>`}
+function lockView(){return `<div class="lock"><form data-form="unlock" class="card" style="width:100%;max-width:340px"><div class="ctr"><div class="logo">🔒</div><h2>Locked</h2><p class="mut" style="margin:0 0 12px">${esc(U.name)} — enter your PIN</p></div>${lockNote?`<div class="dnote" style="display:block">${esc(lockNote)}</div>`:''}<input name="pin" type="password" inputmode="numeric" maxlength="6" placeholder="PIN" autocomplete="off" required><div class="err">${esc(err)}</div><button class="pri" style="width:100%">Unlock</button><p class="ctr" style="margin:12px 0 0"><a href="#" data-act="logout">Log out instead</a></p></form></div>`}
 // ---- sortable / pageable / column-toggle tables ----
 let TS=load('pos3_tbl',{});
 const saveTS=()=>{try{localStorage.setItem('pos3_tbl',JSON.stringify(TS))}catch(e){}};
@@ -386,8 +395,13 @@ document.addEventListener('click',e=>{
 });
 document.addEventListener('input',e=>{const t=e.target;const fm=t.closest&&t.closest('form[data-form]');if(fm)saveFormDraft(fm);if(t.name==='sns'&&t.tagName==='TEXTAREA'){const c=document.getElementById('sncount');if(c)c.textContent=snCount(t.value)+' entered'}if((t.dataset&&(t.dataset.bq!==undefined||t.dataset.bb!==undefined))||t.id==='bnote'||(t.classList&&t.classList.contains('bsrch'))){bulkInput(t);return}if(!t.classList||!t.classList.contains('tsrch'))return;const tb=t.closest('.tb'),tt=tb._t;TQ[tkey(tt)]=t.value;stOf(tkey(tt)).p=1;applyT(tt)});
 document.addEventListener('change',e=>{const c=e.target.dataset.col;if(c==null)return;const t=e.target.closest('.tb')._t,st=stOf(tkey(t)),i=+c;st.h=e.target.checked?st.h.filter(x=>x!==i):[...st.h,i];saveTS();applyT(t)});
-['click','keydown','touchstart','pointerdown'].forEach(ev=>document.addEventListener(ev,()=>{lastAct=Date.now()},{passive:true,capture:true}));
-setInterval(()=>{const c=lockCfg();if(U&&!lk&&c&&c.mins&&Date.now()-lastAct>c.mins*60000){lk=true;render()}},5000);
+['click','keydown','touchstart','pointerdown','pointermove','wheel','scroll','input','focusin'].forEach(ev=>document.addEventListener(ev,()=>{lastAct=Date.now()},{passive:true,capture:true}));   // any real use counts as activity
+// The screen locks only when the person has really been idle for the chosen time, never in the middle of something: a sale being saved,
+// a data refresh, a request to the server, or the camera scanner being open (nobody touches the screen while scanning).
+const busyNow=()=>ckBusy||refreshing||loadingData||inflight>0||flushing||!!document.getElementById('scv');
+function idleCheck(){const c=lockCfg();if(!U||lk||!c||!c.mins)return;const idle=Date.now()-lastAct,lim=c.mins*60000;if(idle>lim&&(!busyNow()||idle>lim*2+300000))lockNow()}
+setInterval(idleCheck,5000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)idleCheck()});
 
 const FLD=t=>((C&&C.fields)||[]).filter(f=>f.t===t);
 const xin=(fl,v)=>fl.map(f=>`<label>${esc(f.name)}</label><input name="x_${f.id}" type="${f.type==='number'?'number':f.type==='date'?'date':'text'}" ${f.type==='number'?'step="any"':''} value="${esc((v||{})[f.id]==null?'':(v||{})[f.id])}">`).join('');
@@ -457,7 +471,7 @@ async function ensureMonthly(){   // monthly totals come from the database, so a
   try{const r=await api('GET','/api/monthly?from='+new Date(yr,0,1).getTime()+'&to='+new Date(yr+1,0,1).getTime()+'&tz='+encodeURIComponent(TZ)+'&br='+curBr,null,true);monthlyC[k]={s:sg,m:r.months}}
   catch(e){monthlyC[k]={s:sg,m:null}}
   delete monthlyC[k+'!'];render()}
-function syncNeeds(){if(U){ensureRange();ensureMonthly();ensureAged();ensureSeries();ensurePhotos();ensureTrash();ensureVel()}}
+function syncNeeds(){if(U){ensureRange();ensureMonthly();ensureAged();ensureSeries();ensurePhotos();ensureTrash();ensureVel();ensureDaily()}}
 // ================= receipt design =================
 const RCD={logo:'builtin',bw:true,head:'',foot:'Thank you for shopping with us!',paper:'80',font:'mono',size:'m',motto:true,cashier:true,customer:true,pay:true,branch:true};
 const rlogo=o=>o.logo==='builtin'?'/receipt-logo.jpg':o.logo;
@@ -608,6 +622,16 @@ function trendsCard(){const T=seriesRows(),seriesRowsFromServer=!!(seriesC&&seri
   <div class="tblw" style="margin-top:10px"><table class="nt"><tr><th>Period</th><th class="r">Stock cost</th><th class="r">Retail value</th><th class="r">Units</th><th class="r">Revenue</th><th class="r">Profit</th><th class="r">Expenses</th><th class="r">Net</th></tr>${T.slice().reverse().map(r=>`<tr><td>${esc(r.label)}</td><td class="r">${r.cost==null?'—':money(r.cost)}</td><td class="r">${r.retail==null?'—':money(r.retail)}</td><td class="r">${r.units==null?'—':nf(r.units)}</td><td class="r">${money(r.rev)}</td><td class="r">${money(r.profit)}</td><td class="r">${money(r.exp)}</td><td class="r ${r.net<0?'neg':''}">${money(r.net)}</td></tr>`).join('')}</table></div>
   <small class="mut" style="display:block;margin-top:6px">Past stock values are worked out from stock history (from the first recorded movement) at today's prices. Categories left out of the totals below are left out here too.${seriesRowsFromServer?'':' Calculated from the data on this device.'}</small></div>`}
 const bact=()=>bmine(prods).filter(p=>!p.arch);
+let lockNote='';
+function holdCart(){if(!cart.length)return null;const h=getHeld(),lbl=cust.name||cust.phone||('Sale '+(h.length+1)),it={id:uid(),ts:Date.now(),label:lbl,cart,cust,disc,total:cartTotal()};h.push(it);save(heldKey(),h);q='';pg.sell=pg.scat=1;cart=[];cust={name:'',phone:'',note:''};disc={on:false,type:'%',val:''};pays=[{m:'Cash',amt:'',ref:''}];return it}
+function resumeHeld(id){const h=getHeld(),x=h.find(i=>i.id===id);if(!x)return;const go=()=>{cart=x.cart;cust=x.cust||{name:'',phone:'',note:''};disc=x.disc||{on:false,type:'%',val:''};save(heldKey(),h.filter(i=>i.id!==id));md=null;dropTask('held:'+id);draftDel('held:'+id);toast('Sale resumed');render()};if(cart.length)return ask('Replace the current cart with this held sale?',go);go()}
+function lockNow(){   // lock, after saving whatever is unfinished so nothing is lost and nothing stays open on a locked screen
+  if(lk)return;const saved=[];
+  ['scx','cfn'].forEach(i=>{const b=document.getElementById(i);if(b)b.click()});
+  if(md==='bulk'||md==='bulkreview'){if(bulkTask())saved.push('restock list')}
+  else if(DFORMS.includes(md)){if(minimizeCurrent())saved.push('the form you were filling in')}
+  if(cart.length){const it=holdCart();if(it){addTask({key:'held:'+it.id,dk:'held:'+it.id,kind:'held',hid:it.id,title:'Sale on hold',sub:it.cart.length+' item'+(it.cart.length===1?'':'s')+' · '+money(it.total)});draftSet('held:'+it.id,{id:it.id});saved.push('the sale in the cart')}}
+  md=null;rc=null;doneSale=null;dr=false;sheet=null;lockNote=saved.length?'Saved for you: '+saved.join(', ')+'. It will be waiting at the bottom after you unlock.':'';lk=true;render()}
 const logSel=new Set();
 const snTools=()=>`<div class="row" style="justify-content:flex-start;gap:8px;margin:4px 0 8px"><button type="button" data-act="scansns">${CAM} Scan serial numbers</button><small class="mut" id="sncount">0 entered</small></div>`;
 const snCount=v=>v.split(/[\n,;]+/).map(x=>x.trim()).filter(Boolean).length;
@@ -629,13 +653,14 @@ let tasks=load('pos3_tasks',[]).filter(t=>t&&t.dk&&draftGet(t.dk));
 const saveTasks=()=>{try{localStorage.setItem('pos3_tasks',JSON.stringify(tasks))}catch(e){}};
 function addTask(t){tasks=tasks.filter(x=>x.key!==t.key);tasks.push({...t,id:uid(),at:Date.now()});saveTasks()}
 const dropTask=key=>{tasks=tasks.filter(x=>x.key!==key);saveTasks()};
-function dockView(){return tasks.length&&!md&&!rc&&!doneSale?`<div class="dock">${tasks.map(t=>`<div class="tchip"><button data-act="taskopen" data-id="${t.id}"><b>${esc(t.title)}</b><small>${esc(t.sub||'')}</small></button><button class="tx" data-act="taskx" data-id="${t.id}" aria-label="Discard">✕</button></div>`).join('')}</div>`:''}
+function dockView(){tasks=tasks.filter(t=>t.kind!=='held'||getHeld().some(h=>h.id===t.hid));return tasks.length&&!md&&!rc&&!doneSale?`<div class="dock">${tasks.map(t=>`<div class="tchip"><button data-act="taskopen" data-id="${t.id}"><b>${esc(t.title)}</b><small>${esc(t.sub||'')}</small></button><button class="tx" data-act="taskx" data-id="${t.id}" aria-label="Discard">✕</button></div>`).join('')}</div>`:''}
 function bulkSaveDraft(){const k='bulk:'+curBr;if(bulkTotals().n)draftSet(k,{q:bulkQ,b:bulkB,n:bulkNote});else{draftDel(k);dropTask(k)}}
 function bulkTask(){const k='bulk:'+curBr,t=bulkTotals();if(!t.n)return false;bulkSaveDraft();addTask({key:k,dk:k,kind:'bulk',title:'Bulk restock',sub:t.n+' product'+(t.n===1?'':'s')+' · '+nf(t.u)+' units'});return true}
-function minimize(){
-  if(md==='bulk'||md==='bulkreview'){if(!bulkTask()){md=null;return render()}}
-  else if(DFORMS.includes(md)){const f=document.querySelector('.modal form[data-form]');if(f)saveFormDraft(f);const key=fdKey(),dv=draftGet(key);if(dv){const te=f&&[...f.querySelectorAll('input:not([type]),input[type=text],input[type=search],textarea')].find(e=>e.value.trim()),first=te?te.value:Object.values(dv.v).find(x=>typeof x==='string'&&x.trim());addTask({key,dk:key,kind:'form',md,mdx,title:(document.querySelector('.modal h2')||{}).innerText||'Draft',sub:first?String(first).slice(0,40):''})}}
-  md=null;render()}
+function minimizeCurrent(){
+  if(md==='bulk'||md==='bulkreview')return bulkTask();
+  if(DFORMS.includes(md)){const f=document.querySelector('.modal form[data-form]');if(f)saveFormDraft(f);const key=fdKey(),dv=draftGet(key);if(!dv)return false;const te=f&&[...f.querySelectorAll('input:not([type]),input[type=text],input[type=search],textarea')].find(e=>e.value.trim()),first=te?te.value:Object.values(dv.v).find(x=>typeof x==='string'&&x.trim());addTask({key,dk:key,kind:'form',md,mdx,title:(document.querySelector('.modal h2')||{}).innerText||'Draft',sub:first?String(first).slice(0,40):''});return true}
+  return false}
+function minimize(){minimizeCurrent();md=null;render()}
 // ---- this phone's display and feedback settings ----
 const PF=(k,d)=>{const v=localStorage.getItem(k);return v===null?d:v};
 const AFTER=()=>PF('pos3_after','done');
@@ -759,24 +784,109 @@ function restockRows(){
     if(x.margin>=.3)rs.push(Math.round(x.margin*100)+'% margin');if(x.last){const dd=Math.floor((now-x.last)/D);rs.push('last sold '+(dd===0?'today':dd+'d ago'))}x.why=rs});
   return rows.filter(x=>rsAll||x.need>0).sort((a,b)=>b.prio-a.prio)}
 function restockView(){
-  const R=restockRows(),tot=R.reduce((a,x)=>a+x.need*x.p.buy,0),chip=(v,cur,act)=>`<button class="chip ${v===cur?'on':''}" data-act="${act}" data-id="${v}">${v} days</button>`,fromSrv=!!(velC&&velC.r&&Array.isArray(velC.r.rows));
+  const R=restockRows(),tot=R.reduce((a,x)=>a+x.need*x.p.buy,0),profTot=R.reduce((a,x)=>a+x.need*(x.p.price-x.p.buy),0),chip=(v,cur,act)=>`<button class="chip ${v===cur?'on':''}" data-act="${act}" data-id="${v}">${v} days</button>`,fromSrv=!!(velC&&velC.r&&Array.isArray(velC.r.rows));
   return `<div class="card"><div class="row" style="justify-content:flex-end;margin-bottom:4px"><button class="pri" data-act="rsshare" ${R.length?'':'disabled'}>💬 Share list</button></div><small class="mut">What to buy first, worked out from your own sales: how fast it sells (recent weeks count most), whether it is speeding up, days of stock left, profit per item and when it last sold. This is a calculation on your numbers, not a chatbot.${fromSrv?'':' Using the last 35 days saved on this device.'}</small>
   <div class="gh2">Stock should last</div><div class="chips" style="--h:165">${[14,21,30,45].map(v=>chip(v,rsCover,'rscover')).join('')}</div>
   <div class="gh2">Supplier delivery time</div><div class="chips" style="--h:165">${[3,7,14].map(v=>chip(v,rsLead,'rslead')).join('')}</div>
   <div class="row" style="gap:8px;margin-top:6px"><select data-change="rscat"><option value="">All categories</option>${bmine(cats).map(c=>`<option value="${c.id}" ${rsCat===c.id?'selected':''}>${esc(tc(c.name))}</option>`).join('')}</select><label class="chk" style="white-space:nowrap;margin:0"><input type="checkbox" ${rsAll?'checked':''} data-act="rsall"> Show items with enough stock</label></div><div class="row" style="gap:8px;margin-top:10px;flex-wrap:wrap"><button data-act="rsselall">Select all</button><button class="pri" data-act="bulkopen" data-from="rs" ${rsSel.size?'':'disabled'}>Restock selected (${rsSel.size})</button></div></div>
-  <div class="card"><div class="tblw">${R.length?`<table><tr><th></th><th>Product</th><th class="r">In stock</th><th class="r">Order</th><th class="r">Est. cost</th><th>Chance to sell</th></tr>${R.map(x=>`<tr class="cr" style="--h:${hueOf(x.p.cat)}"><td style="width:30px">${x.p.ser?'':`<input type="checkbox" data-act="rssel" data-id="${x.p.id}" ${rsSel.has(x.p.id)?'checked':''} aria-label="Select">`}</td><td style="white-space:normal;min-width:170px">${pimg(x.p)}<b>${esc(dn(x.p))}</b><div class="rsn">${esc(x.why.join(' · '))}</div></td><td class="r ${x.p.stock<1?'out':''}">${nf(x.p.stock)}</td><td class="r"><b>${nf(x.need)}</b></td><td class="r">${money(x.need*x.p.buy)}</td><td><div class="meter"><i style="width:${x.likely}%"></i></div> ${x.likely}</td></tr>`).join('')}<tfoot><tr><td></td><td>Estimated total</td><td></td><td></td><td class="r">${money(tot)}</td><td></td></tr></tfoot></table>`:'<p>Nothing needs restocking with these settings, or there are no sales to learn from yet.</p>'}</div></div>`}
+  <div class="card"><div class="tblw">${R.length?`<table><tr><th></th><th>Product</th><th class="r">In stock</th><th class="r">Order</th><th class="r">Est. cost</th><th class="r">Profit if sold</th><th>Chance to sell</th></tr>${R.map(x=>`<tr class="cr" style="--h:${hueOf(x.p.cat)}"><td style="width:30px">${x.p.ser?'':`<input type="checkbox" data-act="rssel" data-id="${x.p.id}" ${rsSel.has(x.p.id)?'checked':''} aria-label="Select">`}</td><td style="white-space:normal;min-width:170px">${pimg(x.p)}<b>${esc(dn(x.p))}</b><div class="rsn">${esc(x.why.join(' · '))}</div></td><td class="r ${x.p.stock<1?'out':''}">${nf(x.p.stock)}</td><td class="r"><b>${nf(x.need)}</b></td><td class="r">${money(x.need*x.p.buy)}</td><td class="r ${x.p.price<x.p.buy?'neg':''}">${money(x.need*(x.p.price-x.p.buy))}</td><td><div class="meter"><i style="width:${x.likely}%"></i></div> ${x.likely}</td></tr>`).join('')}<tfoot><tr><td></td><td>Estimated total</td><td></td><td></td><td class="r">${money(tot)}</td><td class="r">${money(profTot)}</td><td></td></tr></tfoot></table>`:'<p>Nothing needs restocking with these settings, or there are no sales to learn from yet.</p>'}</div></div>`}
 // ---- restock several products at once ----
 let bulkQ={},bulkB={},bulkS='',bulkCat='',bulkF='all',bulkNote='';const rsSel=new Set();
 const bulkRows=()=>bact().filter(p=>!p.ser).sort((a,b)=>dn(a).localeCompare(dn(b)));
 function bulkVisible(p){const q=bulkS.trim().toLowerCase();return(!bulkCat||p.cat===bulkCat)&&(!q||dn(p).toLowerCase().includes(q)||String(p.code||'').toLowerCase().includes(q))&&(bulkF==='all'||(bulkF==='low'&&p.stock<=lowN)||(bulkF==='qty'&&+bulkQ[p.id]>0))}
 const bulkBuy=p=>{const b=bulkB[p.id];return b!==undefined&&b!==''&&!isNaN(+b)&&+b>=0?+b:p.buy};
-function bulkTotals(){let n=0,u=0,c=0;bulkRows().forEach(p=>{const q=parseInt(bulkQ[p.id]);if(q>0){n++;u+=q;c+=q*bulkBuy(p)}});return{n,u,c}}
+function bulkTotals(){let n=0,u=0,c=0,r=0;bulkRows().forEach(p=>{const q=parseInt(bulkQ[p.id]);if(q>0){n++;u+=q;c+=q*bulkBuy(p);r+=q*p.price}});return{n,u,c,r}}
+let bulkSell=100;
+function bulkCalcHtml(){const t=bulkTotals();if(!t.n)return '<div class="mut" style="font-size:calc(13px*var(--fs,1))">Enter quantities to see the cost, the expected sales and the potential profit.</div>';
+  const f=bulkSell/100,rev=t.r*f,prof=rev-t.c,margin=t.r>0?(t.r-t.c)/t.r:0,be=t.r>0?Math.min(100,Math.ceil(+(t.c/t.r*100).toFixed(6))):100;
+  return `<div class="calc"><div class="cs"><span>Cost</span><b>${money(t.c)}</b></div><div class="cs"><span>Expected sales${bulkSell<100?' ('+bulkSell+'%)':''}</span><b>${money(rev)}</b></div><div class="cs ${prof<0?'neg':'pos'}"><span>Potential profit</span><b>${money(prof)}</b></div><div class="cs"><span>Margin if all sold</span><b>${Math.round(margin*100)}%</b></div></div><div class="chips" style="margin:6px 0 2px;--h:165"><small class="mut" style="align-self:center">If I sell</small>${[50,75,100].map(v=>`<button class="chip ${bulkSell===v?'on':''}" data-act="bsell" data-id="${v}">${v}%</button>`).join('')}</div><small class="mut">Break-even: you get your money back after selling about <b>${be}%</b> of this order at the selling prices.</small>`}
 const bulkSumText=()=>{const t=bulkTotals();return t.n?`${t.n} product${t.n===1?'':'s'} · ${nf(t.u)} units · cost ${money(t.c)}`:'Enter a quantity next to the products you are restocking'};
-function bulkSum(){const e=document.getElementById('bsum');if(e)e.textContent=bulkSumText();const g=document.getElementById('bgo');if(g)g.disabled=!bulkTotals().n}
+function bulkSum(){const e=document.getElementById('bsum');if(e)e.textContent=bulkSumText();const cc=document.getElementById('bcalc');if(cc)cc.innerHTML=bulkCalcHtml();const g=document.getElementById('bgo');if(g)g.disabled=!bulkTotals().n}
 function bulkApplyFilter(){const m=new Map(bulkRows().map(p=>[p.id,p]));document.querySelectorAll('.brow').forEach(r=>{const p=m.get(r.dataset.pid);r.style.display=p&&bulkVisible(p)?'':'none'});const e=document.getElementById('bcount');if(e)e.textContent=bulkRows().filter(bulkVisible).length+' shown'}
 function bulkInput(t){if(t.dataset.bq!==undefined)bulkQ[t.dataset.bq]=t.value;else if(t.dataset.bb!==undefined)bulkB[t.dataset.bb]=t.value;else if(t.id==='bnote')bulkNote=t.value;else{bulkS=t.value;bulkApplyFilter();return}bulkSum();bulkSaveDraft()}
 function bulkFocus(){const a=document.activeElement;if(!a||!a.dataset)return null;if(a.dataset.bq!==undefined)return['[data-bq="'+a.dataset.bq+'"]',a.selectionStart];if(a.dataset.bb!==undefined)return['[data-bb="'+a.dataset.bb+'"]',a.selectionStart];if(a.id==='bnote')return['#bnote',a.selectionStart];if(a.classList.contains('bsrch'))return['.bsrch',a.selectionStart];return null}
 function bulkRefocus(f){const e=document.querySelector(f[0]);if(e){e.focus();try{e.setSelectionRange(f[1],f[1])}catch(x){}}}
+// ---- daily totals (for the rating graph and the forecast) ----
+const DAILY={};let dailyBusy='';
+const pad2=n=>String(n).padStart(2,'0'),dstr=(y,m,d)=>y+'-'+pad2(m+1)+'-'+pad2(d);
+let rtMode='month',rtMetric='rev',rtY=new Date().getFullYear(),rtM=new Date().getMonth(),rtSel='',aiGrow=+PF('pos3_aigrow','10');
+function dayRange(){if(tab!=='report')return null;const t=new Date(),today=day(t);
+  if(rtab==='ai'){const a=new Date(t);a.setDate(a.getDate()-120);return[day(a),today]}
+  if(rtab==='rating'){const a=rtMode==='year'?dstr(rtY,0,1):dstr(rtY,rtM,1),e=rtMode==='year'?dstr(rtY,11,31):day(new Date(rtY,rtM+1,0));return[a,e<today?e:today]}
+  return null}
+const dkeyR=(a,b)=>curBr+'|'+a+'|'+b+'|'+(ver.sales||0)+'|'+(ver.salesx||0);
+async function ensureDaily(){const r=dayRange();if(!r||r[1]<r[0]||!token||!navigator.onLine)return;const k=dkeyR(r[0],r[1]);if(DAILY[k]||dailyBusy===k)return;dailyBusy=k;
+  try{const a=new Date(r[0]+'T00:00:00').getTime(),b=new Date(r[1]+'T00:00:00').getTime()+864e5,j=await api('GET','/api/daily?from='+a+'&to='+b+'&tz='+encodeURIComponent(TZ)+'&br='+curBr,null,true);DAILY[k]={days:Array.isArray(j.days)?j.days:null}}catch(e){DAILY[k]={days:null}}dailyBusy='';render()}
+function dailyMap(a,b){const c=DAILY[dkeyR(a,b)],m=new Map();
+  if(c&&c.days){c.days.forEach(x=>m.set(x.d,{rev:x.rev,profit:x.profit,n:x.n}));return{m,src:'server'}}
+  bmine(sales).forEach(x=>{const d=day(x.ts);if(d<a||d>b)return;const o=m.get(d)||{rev:0,profit:0,n:0};o.rev+=x.total;o.profit+=x.profit;o.n++;m.set(d,o)});return{m,src:'device'}}
+// ---- 0 to 10 rating of every day ----
+const rateColor=r=>r==null?'var(--bd)':'hsl('+Math.round(r*12)+' 68% 46%)';
+function ratingData(){const [a,b]=dayRange(),{m,src}=dailyMap(a,b),today=day(Date.now()),first=rtMode==='year'?new Date(rtY,0,1):new Date(rtY,rtM,1),last=rtMode==='year'?new Date(rtY,11,31):new Date(rtY,rtM+1,0),days=[];
+  for(let d=new Date(first);d<=last;d.setDate(d.getDate()+1)){const k=day(d),x=m.get(k)||{rev:0,profit:0,n:0};days.push({d:k,dow:(d.getDay()+6)%7,num:d.getDate(),mon:d.getMonth(),rev:x.rev,profit:x.profit,n:x.n,v:rtMetric==='profit'?x.profit:x.rev,future:k>today})}
+  const live=days.filter(x=>!x.future),vals=live.map(x=>x.v),min=vals.length?Math.min(...vals):0,max=vals.length?Math.max(...vals):0;
+  days.forEach(x=>{x.rate=x.future?null:(max===min?(max>0?10:0):Math.round(10*(x.v-min)/(max-min)))});
+  return{days,live,min,max,src}}
+function ratingMonthChart(D){const n=D.days.length,W=340,H=190,top=18,bot=22,h=H-top-bot,g=(W-8)/n,bw=Math.max(4,g-3);
+  let o=`<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Daily rating">`;
+  [0,5,10].forEach(v=>{const y=top+h-v/10*h;o+=`<line x1="0" x2="${W}" y1="${y}" y2="${y}" stroke="var(--bd)" ${v?'stroke-dasharray="3 3"':''}/><text x="${W-2}" y="${y-2}" text-anchor="end" style="font-size:calc(8px*var(--fs,1));fill:var(--mut)">${v}</text>`});
+  D.days.forEach((x,i)=>{const cx=4+i*g+g/2,hh=x.rate==null?0:Math.max(2,x.rate/10*h);
+    o+=`<rect data-act="rtday" data-id="${x.d}" x="${cx-bw/2}" y="${top+h-hh}" width="${bw}" height="${hh}" rx="2" fill="${rateColor(x.rate)}" ${rtSel===x.d?'stroke="var(--tx)" stroke-width="1.5"':''}/>`;
+    if(x.rate!=null&&n<=16)o+=`<text x="${cx}" y="${top+h-hh-3}" text-anchor="middle" style="font-size:calc(9px*var(--fs,1));fill:var(--mut)">${x.rate}</text>`;
+    if(i%2===0||n<=16)o+=`<text x="${cx}" y="${H-8}" text-anchor="middle" style="font-size:calc(8px*var(--fs,1));fill:var(--mut)">${x.num}</text>`});
+  return o+'</svg>'}
+function ratingYearChart(D){const off=D.days[0].dow,cell=6,step=7,weeks=Math.ceil((D.days.length+off)/7),W=weeks*step+2,H=7*step+16;
+  let o=`<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Year heat map">`;
+  D.days.forEach((x,i)=>{const w=Math.floor((i+off)/7);if(x.num===1)o+=`<text x="${w*step}" y="8" style="font-size:calc(7px*var(--fs,1));fill:var(--mut)">${MN[x.mon]}</text>`;
+    o+=`<rect data-act="rtday" data-id="${x.d}" x="${w*step}" y="${14+x.dow*step}" width="${cell}" height="${cell}" rx="1.5" fill="${rateColor(x.rate)}" ${rtSel===x.d?'stroke="var(--tx)" stroke-width="1"':''}/>`});
+  return o+'</svg>'}
+function ratingView(){const D=ratingData(),now=new Date(),cur=rtY===now.getFullYear()&&(rtMode==='year'||rtM===now.getMonth()),label=rtMode==='year'?String(rtY):MN[rtM]+' '+rtY,live=D.live,avg=live.length?live.reduce((t,x)=>t+x.rate,0)/live.length:0,
+    sorted=live.slice().sort((a,b)=>b.v-a.v),best=sorted.slice(0,3),worst=sorted.slice(-3).reverse(),sel=D.days.find(x=>x.d===rtSel),what=rtMetric==='profit'?'profit':'sales',
+    fmt=x=>new Date(x.d+'T12:00').toLocaleDateString([],{weekday:'short',day:'numeric',month:'short'});
+  return `<div class="card"><div class="row" style="flex-wrap:wrap;gap:8px;margin-bottom:8px"><div class="chips" style="margin:0;--h:165">${[['month','Month'],['year','Year']].map(([k,l])=>`<button class="chip ${rtMode===k?'on':''}" data-act="rtmode" data-id="${k}">${l}</button>`).join('')}</div><div class="chips" style="margin:0;--h:165">${[['rev','Sales'],['profit','Profit']].map(([k,l])=>`<button class="chip ${rtMetric===k?'on':''}" data-act="rtmetric" data-id="${k}">${l}</button>`).join('')}</div></div>
+  <div class="row" style="margin-bottom:6px"><button data-act="rtnav" data-id="-1" aria-label="Previous">‹</button><b>${label}</b><button data-act="rtnav" data-id="1" ${cur?'disabled':''} aria-label="Next">›</button></div>
+  <small class="mut">Every day is rated from 0 to 10: <b>10</b> is the best ${what} day of the ${rtMode}, <b>0</b> the quietest (a day with no sales counts as the lowest).</small>
+  ${rtMode==='year'?ratingYearChart(D):ratingMonthChart(D)}
+  <div class="legend"><small class="mut">0</small>${[0,2,4,6,8,10].map(r=>`<i style="background:${rateColor(r)}"></i>`).join('')}<small class="mut">10</small></div>
+  <div class="rtsel">${sel?`<b>${fmt(sel)}</b>: ${sel.future?'not yet':`${money(sel.v)} ${what} · rating <b>${sel.rate}/10</b> · ${sel.n} sale${sel.n===1?'':'s'}`}`:'<span class="mut">Tap a day to see its rating.</span>'}</div></div>
+  <div class="card"><div class="stats three"><div class="stat"><span class="mut">Average rating</span><b>${avg.toFixed(1)}/10</b></div><div class="stat"><span class="mut">Best day</span><b>${best[0]?money(best[0].v):'-'}</b><small class="mut">${best[0]?fmt(best[0]):''}</small></div><div class="stat"><span class="mut">Quietest day</span><b>${live.length?money(worst[0].v):'-'}</b><small class="mut">${live.length?fmt(worst[0]):''}</small></div></div>
+  <div class="tblw" style="margin-top:10px"><table class="nt"><tr><th>Day</th><th class="r">${rtMetric==='profit'?'Profit':'Sales'}</th><th class="r">Rating</th></tr>${[...best.map(x=>[x,'top']),...worst.map(x=>[x,'lowest'])].map(([x,w])=>`<tr><td>${fmt(x)} <small class="mut">${w}</small></td><td class="r">${money(x.v)}</td><td class="r"><span class="rpill" style="background:${rateColor(x.rate)}">${x.rate}</span></td></tr>`).join('')}</table></div>${D.src==='device'?'<small class="mut" style="display:block;margin-top:6px">Showing only the sales saved on this phone (the last 35 days), so the rating may be incomplete.</small>':''}</div>`}
+// ---- forecast, targets ----
+const goalKey=()=>'pos3_goal_'+curBr+'_'+day(Date.now()).slice(0,7),WD=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
+function aiModel(){const rg=dayRange()||[day(new Date(Date.now()-120*864e5)),day(Date.now())],a=rg[0],b=rg[1],dm=dailyMap(a,b),m=dm.m,now=new Date(),todayK=day(now);
+  const val=k=>(m.get(k)||{}).rev||0,prf=k=>(m.get(k)||{}).profit||0,sum=(arr,f)=>arr.reduce((t,x)=>t+f(x),0),hist=[];
+  for(let i=1;i<=84;i++){const d=new Date(now);d.setDate(d.getDate()-i);const k=day(d);if(k<a)break;hist.push({k,i,dow:(d.getDay()+6)%7,v:val(k),p:prf(k)})}
+  const avgAll=hist.length?sum(hist,x=>x.v)/hist.length:0,wd=[...Array(7)].map(()=>({s:0,w:0,vals:[]}));
+  hist.forEach(x=>{const w=Math.pow(.5,x.i/28);wd[x.dow].s+=x.v*w;wd[x.dow].w+=w;wd[x.dow].vals.push(x.v)});   // recent weeks count more (half-life 4 weeks)
+  const wavg=wd.map(o=>o.w?o.s/o.w:avgAll),l14=hist.filter(x=>x.i<=14),p14=hist.filter(x=>x.i>14&&x.i<=28),a14=l14.length?sum(l14,x=>x.v)/l14.length:0,q14=p14.length?sum(p14,x=>x.v)/p14.length:0;
+  const tr=q14>0?Math.max(.75,Math.min(1.3,a14/q14)):1,adj=1+(tr-1)*.6,exp=dow=>wavg[dow]*adj;
+  const sd=dow=>{const v=wd[dow].vals.slice(0,8);if(v.length<3)return exp(dow)*.3;const mu=sum(v,x=>x)/v.length;return Math.sqrt(sum(v,x=>(x-mu)*(x-mu))/v.length)};
+  const l28=hist.filter(x=>x.i<=28),rev28=sum(l28,x=>x.v),margin=rev28>0?sum(l28,x=>x.p)/rev28:0,goal=+PF(goalKey(),'0')||0,g=1+aiGrow/100;
+  const dow0=(now.getDay()+6)%7,soFar=val(todayK),expToday=exp(dow0),y=now.getFullYear(),mo=now.getMonth(),dim=new Date(y,mo+1,0).getDate(),md=[];let mtdBefore=0;
+  for(let d=1;d<=dim;d++){const dt=new Date(y,mo,d),k=day(dt),dw=(dt.getDay()+6)%7;md.push({k,dw,d,past:k<todayK,today:k===todayK,act:val(k),e:exp(dw)});if(k<todayK)mtdBefore+=val(k)}
+  const rem=md.filter(x=>!x.past),wsum=rem.reduce((t,x)=>t+x.e,0);
+  md.forEach(x=>{x.t=x.past?x.e*g:goal>0?(wsum>0?Math.max(0,goal-mtdBefore)*x.e/wsum:0):x.e*g});
+  const tOf=(k,dw)=>{const f=md.find(x=>x.k===k);return f?f.t:exp(dw)*g};
+  const todayT=md.find(x=>x.today).t,monthProj=md.reduce((t,x)=>t+(x.past?x.act:x.today?Math.max(soFar,x.e):x.e),0),monthSoFar=md.reduce((t,x)=>t+(x.past||x.today?x.act:0),0),monthTarget=goal>0?goal:monthProj*g;
+  const wk=[];for(let i=0;i<7;i++){const dt=new Date(now);dt.setDate(dt.getDate()-dow0+i);const k=day(dt);wk.push({k,dw:i,label:WD[i],past:k<todayK,today:k===todayK,act:val(k),e:exp(i),t:tOf(k,i)})}
+  const weekProj=wk.reduce((t,x)=>t+(x.past?x.act:x.today?Math.max(soFar,x.e):x.e),0),weekSoFar=wk.reduce((t,x)=>t+(x.past||x.today?x.act:0),0),weekTarget=wk.reduce((t,x)=>t+x.t,0);
+  const next=[];for(let i=1;i<=7;i++){const dt=new Date(now);dt.setDate(dt.getDate()+i);const dw=(dt.getDay()+6)%7,k=day(dt),e=exp(dw),s2=sd(dw);next.push({k,dw,dt,e,lo:Math.max(0,e-.8*s2),hi:e+.8*s2,t:tOf(k,dw)})}
+  const ranked=wavg.map((v,i)=>[v,i]).sort((x,y2)=>y2[0]-x[0]);
+  return{src:dm.src,n:hist.length,withSales:hist.filter(x=>x.v>0).length,goal,g,margin,trendPct:q14>0?Math.round((a14/q14-1)*100):0,avgAll,wavg,best:ranked[0][1],slow:ranked[6][1],
+    todayK,soFar,expToday,lo:Math.max(0,expToday-.8*sd(dow0)),hi:expToday+.8*sd(dow0),todayT,weekProj,weekSoFar,weekTarget,monthProj,monthSoFar,monthTarget,wk,next}}
+function aiView(){const M=aiModel(),fm=x=>money(Math.round(x)),pct=(x,t)=>t>0?Math.min(100,Math.round(x/t*100)):(x>0?100:0),left=Math.max(0,M.todayT-M.soFar);
+  const status=M.goal>0&&M.monthSoFar>=M.goal?'🎉 Monthly goal reached':M.soFar>=M.todayT&&M.todayT>0?'🎉 Target reached':M.todayT<=0?'No more needed today':fm(left)+' to go';
+  const rows=M.wk.map(x=>({label:x.label,a:x.past||x.today?x.act:null,e:x.e}));
+  return `<div class="card"><small class="mut">A forecast worked out from your own sales: the usual pattern of each weekday (recent weeks count most) and the latest trend. It is a calculation, not a chatbot, and gets better with more days of sales.${M.withSales<14?' <b>Not much history yet</b>, so treat these as rough guides.':''}${M.src==='device'?' Using only the sales saved on this phone.':''}</small></div>
+  <div class="card"><div class="mut">Today's target${M.goal>0?' (from your monthly goal)':''}</div><div class="big" style="margin:2px 0">${fm(M.todayT)}</div><div class="bar"><i style="width:${pct(M.soFar,M.todayT)}%"></i></div><div class="row"><span>Sold so far <b>${fm(M.soFar)}</b></span><b>${status}</b></div>
+  <small class="mut" style="display:block;margin-top:6px">Expected today ${fm(M.expToday)} (likely ${fm(M.lo)} to ${fm(M.hi)}) · expected profit about ${fm(M.expToday*M.margin)}</small></div>
+  <div class="card"><div class="stats three"><div class="stat"><span class="mut">Today</span><b>${fm(M.expToday)}</b><small class="mut">target ${fm(M.todayT)}</small></div><div class="stat"><span class="mut">This week</span><b>${fm(M.weekProj)}</b><small class="mut">so far ${fm(M.weekSoFar)} · target ${fm(M.weekTarget)}</small></div><div class="stat"><span class="mut">This month</span><b>${fm(M.monthProj)}</b><small class="mut">so far ${fm(M.monthSoFar)} · target ${fm(M.monthTarget)}</small></div></div>
+  <div class="bar" style="margin-top:10px"><i style="width:${pct(M.monthSoFar,M.monthTarget)}%"></i></div><small class="mut">${pct(M.monthSoFar,M.monthTarget)}% of the month's target</small></div>
+  <div class="card"><div class="gh2" style="margin-top:0">How ambitious should targets be?</div><div class="chips" style="--h:165">${[0,5,10,20].map(v=>`<button class="chip ${aiGrow===v?'on':''}" data-act="aigrow" data-id="${v}">${v?'+'+v+'% above forecast':'Same as forecast'}</button>`).join('')}</div>
+  <div class="gh2">Or set a goal for this month</div><div class="row" style="gap:8px"><input id="aigoal" type="number" min="0" step="any" inputmode="decimal" placeholder="Monthly sales goal (optional)" value="${M.goal||''}" style="margin:0;flex:1"><button class="pri" data-act="aigoalset">Set</button>${M.goal?'<button data-act="aigoalclr">Clear</button>':''}</div><small class="mut">With a goal, each day's target is the part of what is still missing that its weekday usually brings in.</small></div>
+  <div class="card"><div class="gh2" style="margin-top:0">This week</div><small class="mut"><span style="color:var(--pri)">■</span> sold · <span style="color:var(--warn)">■</span> expected</small>${chartK(rows,'a','e')}</div>
+  <div class="card"><div class="gh2" style="margin-top:0">Next 7 days</div><div class="tblw"><table class="nt"><tr><th>Day</th><th class="r">Expected</th><th class="r">Likely range</th><th class="r">Target</th></tr>${M.next.map(x=>`<tr><td>${x.dt.toLocaleDateString([],{weekday:'short',day:'numeric',month:'short'})}</td><td class="r">${fm(x.e)}</td><td class="r">${fm(x.lo)} – ${fm(x.hi)}</td><td class="r">${fm(x.t)}</td></tr>`).join('')}</table></div></div>
+  <div class="card"><div class="gh2" style="margin-top:0">What the forecast is based on</div><ul class="why"><li>Busiest weekday: <b>${WD[M.best]}</b> (about ${fm(M.wavg[M.best])}). Slowest: <b>${WD[M.slow]}</b> (about ${fm(M.wavg[M.slow])}).</li><li>Latest trend: <b>${M.trendPct>=0?'+':''}${M.trendPct}%</b> (last 14 days compared with the 14 before).</li><li>An average day lately: <b>${fm(M.avgAll)}</b>. Profit margin lately: <b>${Math.round(M.margin*100)}%</b>.</li><li>Built from ${M.n} days of history, ${M.withSales} of them with sales.</li></ul></div>`}
 const EXC=['Rent','Transport','Salaries','Utilities','Supplies','Marketing','Other'];
 const PWF=n=>`<div class="pw"><input name="${n}" type="${showpw?'text':'password'}" data-pw minlength="4" required><button type="button" data-act="showpw" aria-label="Show or hide password">${showpw?EYEOFF:EYE}</button></div>`;
 const rfOf=id=>bmine(rets).filter(x=>x.sid===id).reduce((a,e)=>a+e.amt,0);
@@ -985,7 +1095,7 @@ function reportView(){
   const inr=ts=>(!from||day(ts)>=from)&&(!to||day(ts)<=to),RF=bmine(rets).filter(x=>inr(x.ts)),rfA=RF.reduce((x,e)=>x+e.amt,0),rfP=RF.reduce((x,e)=>x+e.amt-e.cost,0),exA=bmine(expenses).filter(x=>inr(x.ts)).reduce((x,e)=>x+e.amt,0);
   const mc0=monthlyC[monKey()],mons=rtab!=='monthly'?[]:(mc0&&mc0.m)?[...Array(12)].map((_,m)=>{const q=mc0.m.find(x=>x.m===m)||{n:0,rev:0,profit:0};return{m,n:q.n,rev:q.rev,profit:q.profit}}):[...Array(12)].map((_,m)=>{const a=all.filter(x=>{const d=new Date(x.ts);return d.getFullYear()===yr&&d.getMonth()===m});return{m,n:a.length,rev:a.reduce((x,y)=>x+y.total,0),profit:a.reduce((x,y)=>x+y.profit,0)}}),yR=mons.reduce((x,m)=>x+m.rev,0),yP=mons.reduce((x,m)=>x+m.profit,0);
   const pc=v=>`<span class="${v<0?'neg':'pos'}">${money(v)}</span>`;
-  const RT=[['overview','Overview'],['sales','Sales'],['profit','Profit'],['payments','Payments'],['monthly','Monthly'],['trends','Top sellers & trends']];
+  const RT=[['overview','Overview'],['sales','Sales'],['profit','Profit'],['payments','Payments'],['monthly','Monthly'],['trends','Top sellers & trends'],['rating','Rating'],['ai','AI report']];
   const bar=`<div class="mini">${RT.map(([k,l])=>`<button class="${rtab===k?'act':''}" data-act="rtab" data-id="${k}">${l}</button>`).join('')}</div>`;
   const period=exp=>`<div class="card"><div class="row" style="margin-bottom:10px;flex-wrap:wrap"><h2 style="margin:0">Report period</h2>${exp?'<button data-act="exp" data-id="sales">Export CSV</button>':''}</div><div class="chips">${[['today','Today'],['7','7 days'],['30','30 days'],['month','This month'],['year','This year'],['all','All time']].map(([k,l])=>`<button class="chip" data-act="rng" data-id="${k}">${l}</button>`).join('')}</div><div class="row"><div style="flex:1"><label>From</label><input type="date" data-change="from" value="${from}" style="margin:0"></div><div style="flex:1"><label>To</label><input type="date" data-change="to" value="${to}" style="margin:0"></div></div></div>`;
   let body;
@@ -1002,6 +1112,8 @@ function reportView(){
   <div class="card"><h2>Daily profit</h2><div class="tblw">${dk.length?`<table><tr><th>Date</th><th class="r">Sales</th><th class="r">Revenue</th><th class="r">Cost</th><th class="r">Profit</th></tr>${dk.map(d=>{const o=byDay[d];return `<tr><td>${d}</td><td class="r">${nf(o.n)}</td><td class="r">${money(o.rev)}</td><td class="r">${money(o.rev-o.profit)}</td><td class="r">${pc(o.profit)}</td></tr>`}).join('')}<tfoot><tr><td>All days</td><td class="r">${nf(list.length)}</td><td class="r">${money(r.rev)}</td><td class="r">${money(r.rev-r.profit)}</td><td class="r">${pc(r.profit)}</td></tr></tfoot></table>`:'<p class="mut">No sales in range.</p>'}</div></div>`;
   else if(rtab==='payments')body=period(false)+`<div class="card"><h2>Payment methods</h2><div class="tblw">${Object.keys(pb).length?`<table class="nt"><tr><th>Method</th><th class="r">Amount</th></tr>${Object.entries(pb).map(([k,v])=>`<tr><td>${esc(k)}</td><td class="r">${money(v)}</td></tr>`).join('')}<tfoot><tr><td>Total</td><td class="r">${money(Object.values(pb).reduce((x,v)=>x+v,0))}</td></tr></tfoot></table>`:'<p class="mut">No sales in range.</p>'}</div></div>
   <div class="card"><h2>Refunds</h2><div class="tblw">${RF.length?`<table><tr><th>Date</th><th>Receipt</th><th>Items</th><th class="r">Amount</th><th>Method</th><th>Reason</th><th>By</th></tr>${RF.slice().sort((a,b)=>b.ts-a.ts).map(x=>`<tr><td data-v="${x.ts}">${new Date(x.ts).toLocaleString()}</td><td>#${rn(x.no)}</td><td>${esc(x.items.map(i=>i.qty+'× '+i.name).join(', '))}</td><td class="r">${money(x.amt)}</td><td>${esc(x.method)}</td><td>${esc(x.reason||'')}</td><td>${esc(x.by)}</td></tr>`).join('')}</table>`:'<p class="mut">No refunds in range.</p>'}</div></div>`;
+  else if(rtab==='rating')body=ratingView();
+  else if(rtab==='ai')body=aiView();
   else body=period(false)+trendsHTML(list,all);
   return bar+`<div class="row" style="margin:-4px 0 10px;justify-content:flex-end"><button data-act="open" data-id="zrep">🖨 Daily summary</button></div>`+(rangeBusy?'<div class="card"><b>Loading older sales…</b></div>':'')+body;
 }
@@ -1028,6 +1140,7 @@ function mdView(){
     <div class="chips" style="--h:165;margin:0 0 6px">${[['all','All'],['low','Low stock'],['qty','With quantity']].map(([v,l])=>`<button class="chip ${bulkF===v?'on':''}" data-act="bfilter" data-id="${v}">${l}</button>`).join('')}<small class="mut" id="bcount" style="align-self:center;margin-left:auto">${rows.filter(bulkVisible).length} shown</small></div>
     <div class="bh"><span>Product</span><span>Add qty</span><span>Buy price</span></div>
     <div class="blist">${rows.length?rows.map(p=>`<div class="brow" data-pid="${p.id}" style="${bulkVisible(p)?'':'display:none'}"><div class="bn">${pimg(p)}<b>${esc(dn(p))}</b><small class="mut">In stock ${nf(p.stock)}${p.stock<=lowN?' · low':''}</small></div><input type="number" inputmode="numeric" min="0" step="1" placeholder="0" data-bq="${p.id}" value="${esc(String(bulkQ[p.id]||''))}"><input type="number" inputmode="decimal" min="0" step="any" data-bb="${p.id}" value="${esc(String(bulkB[p.id]!==undefined?bulkB[p.id]:p.buy))}"></div>`).join(''):'<p class="mut">No products to restock here.</p>'}</div>
+    <div id="bcalc" class="bcalc">${bulkCalcHtml()}</div>
     <small class="mut" style="display:block;margin:6px 0">Items tracked by serial number / IMEI (phones) are added one at a time with <b>+ Stock</b>.</small>
     <input id="bnote" placeholder="Supplier or invoice number (optional)" value="${esc(bulkNote)}" style="margin:6px 0">
     <div id="bsum" class="bsum">${bulkSumText()}</div>
@@ -1037,8 +1150,9 @@ function mdView(){
     <small class="mut" style="display:block;margin-bottom:8px">Check each line. Nothing is saved until you confirm.</small>
     <div class="rh"><span>Product</span><span>Stock</span><span>Cost</span></div>
     <div class="blist">${items.map(({p,q})=>{const nb=bulkBuy(p),chg=nb!==p.buy,pc=p.buy>0?(nb-p.buy)/p.buy:0,big=q>Math.max(100,p.stock*5),bigp=chg&&Math.abs(pc)>.25;
-      return `<div class="rrow"><div class="bn">${pimg(p)}<b>${esc(dn(p))}</b><small class="mut">+${nf(q)} units · buy ${chg?`${money(p.buy)} → <span class="${bigp?'warnx':''}">${money(nb)}</span> (${pc>=0?'+':''}${Math.round(pc*100)}%)`:money(p.buy)}</small>${big?'<small class="warnx">Large quantity: please double-check</small>':''}${bigp?'<small class="warnx">Big price change: please double-check</small>':''}</div><div class="rs">${nf(p.stock)} → <b>${nf(p.stock+q)}</b></div><div class="rc">${money(q*nb)}<button class="rm" data-act="bulkdrop" data-id="${p.id}" aria-label="Remove from this restock">✕</button></div></div>`}).join('')}</div>
+      return `<div class="rrow"><div class="bn">${pimg(p)}<b>${esc(dn(p))}</b><small class="mut">+${nf(q)} units · buy ${chg?`${money(p.buy)} → <span class="${bigp?'warnx':''}">${money(nb)}</span> (${pc>=0?'+':''}${Math.round(pc*100)}%)`:money(p.buy)} · sells ${money(p.price)} · profit ${money(q*(p.price-nb))}</small>${p.price<nb?'<small class="warnx">Selling price is lower than the buying price</small>':''}${big?'<small class="warnx">Large quantity: please double-check</small>':''}${bigp?'<small class="warnx">Big price change: please double-check</small>':''}</div><div class="rs">${nf(p.stock)} → <b>${nf(p.stock+q)}</b></div><div class="rc">${money(q*nb)}<button class="rm" data-act="bulkdrop" data-id="${p.id}" aria-label="Remove from this restock">✕</button></div></div>`}).join('')}</div>
     ${bulkNote.trim()?`<div class="mut" style="margin:6px 0">Note: ${esc(bulkNote.trim())}</div>`:''}
+    <div class="bcalc">${bulkCalcHtml()}</div>
     <div class="bsum">${T.n} product${T.n===1?'':'s'} · ${nf(T.u)} units · cost ${money(T.c)}</div>
     <div class="row" style="margin-top:8px"><button data-act="bulkback">‹ Back to edit</button><button class="pri" data-act="bulkconfirm">✔ Confirm &amp; add stock</button></div></div></div>`}
   if(md==='pphoto'){const p=prods.find(x=>x.id===mdx);if(!p)return '';const src=PHB[p.id]||PH[p.id]||'';
@@ -1160,7 +1274,7 @@ document.addEventListener('submit',e=>{const k=e.target.dataset&&e.target.datase
 document.addEventListener('submit',async e=>{
   e.preventDefault();const k=e.target.dataset.form,d=Object.fromEntries(new FormData(e.target));err='';
   if(k==='login'||k==='reg')needUnlock=false;
-  if(k==='unlock'){const c=lockCfg();if(c&&await hash('pin:'+d.pin)===c.h){lk=false;err='';lastAct=Date.now()}else err='Wrong PIN';return render()}
+  if(k==='unlock'){const c=lockCfg();if(c&&await hash('pin:'+d.pin)===c.h){lk=false;err='';lockNote='';lastAct=Date.now()}else err='Wrong PIN';return render()}
   if(k==='reset'){try{if(d.pass!==d.pass2)throw Error('Passwords do not match.');await api('POST','/api/reset',{code:d.code,user:d.user,recovery:d.recovery,pass:d.pass});mode='login';toast('Password changed. You can log in now.')}catch(x){err=x.message}return render()}
   if(k==='login'||k==='reg'){try{if(k==='reg'&&d.pass!==d.pass2)throw Error('Passwords do not match.');const r=await api('POST',k==='reg'?'/api/register':'/api/login',d);token=r.token;try{localStorage.setItem('pos3_token',token)}catch(x){}await boot();tab='sell';mode='login';if(r.recovery){recovery=r.recovery;md='rec'}toast(k==='reg'?'Company registered':'Logged in successfully')}catch(x){err=x.message}return render()}
   if(!U)return;
@@ -1300,8 +1414,8 @@ document.addEventListener('click',e=>{
   if(a==='scan')return scan(code=>{const fs=findSerial(code);if(fs){beep('ok');haptic('tap');addUnit(fs.p,fs.sn);if(md==='pickser')md=null;render();return}const p=findCode(code);if(!p){beep('bad');toast('No product with barcode '+code,'warn')}else if(p.stock<1){beep('bad');toast('Out of stock: '+dn(p),'warn')}else{beep('ok');haptic('tap');addCart(p)}render()});
   if(a==='scanfield')return scan(code=>{beep('ok');haptic('tap');const i=$('#'+id);if(i)i.value=code});
   if(a==='mode2'){mode=id;err=''}
-  if(a==='hold'){if(!cart.length)return;const h=getHeld(),lbl=cust.name||cust.phone||('Sale '+(h.length+1));h.push({id:uid(),ts:Date.now(),label:lbl,cart,cust,disc,total:cartTotal()});save(heldKey(),h);q='';pg.sell=pg.scat=1;cart=[];cust={name:'',phone:'',note:''};disc={on:false,type:'%',val:''};pays=[{m:'Cash',amt:'',ref:''}];toast('Sale held: '+lbl)}
-  if(a==='resume'){const h=getHeld(),x=h.find(i=>i.id===id);if(!x)return;const go=()=>{cart=x.cart;cust=x.cust||{name:'',phone:'',note:''};disc=x.disc||{on:false,type:'%',val:''};save(heldKey(),h.filter(i=>i.id!==id));md=null;toast('Sale resumed')};if(cart.length)return ask('Replace the current cart with this held sale?',go);go()}
+  if(a==='hold'){const it=holdCart();if(it)toast('Sale held: '+it.label)}
+  if(a==='resume'){resumeHeld(id)}
   if(a==='delheld')return ask('Delete this held sale?',()=>{save(heldKey(),getHeld().filter(i=>i.id!==id));toast('Held sale deleted')});
   if(a==='delexp')return ask('Delete this expense? It stays in the Trash bin for 30 days.',()=>{const e=expenses.find(x=>x.id===id);if(e)audit('Expense deleted',e.cat+' · '+money(e.amt));expenses=expenses.filter(x=>x.id!==id);save(K.e,expenses);toast('Expense deleted')});
   if(a==='exp')return exportCSV(id.replace('-all',''),id.endsWith('-all'));
@@ -1352,7 +1466,7 @@ document.addEventListener('click',e=>{
   if(a==='logout')return ask('Log out now?',()=>{try{api('POST','/api/logout',null,true).catch(()=>{})}catch(x){}dr=false;lk=false;subBlock=null;subinfo=null;session=null;cart=[];rc=null;try{localStorage.removeItem('pos3_token');token='';cos=[];users=[];cats=[];prods=[];sales=[]}catch(x){}});
   if(a==='filt'){filt=id;pg.sell=1}
   if(a==='addpay'){const u=pays.map(p=>p.m),n=PAY.map(m=>m[0]).find(m=>!u.includes(m))||'Cash';pays.push({m:n,amt:'',ref:''})}
-  if(a==='lockn'){if(!lockCfg())return toast('Set a PIN first','warn');lk=true;dr=false}
+  if(a==='lockn'){if(!lockCfg())return toast('Set a PIN first','warn');lockNow()}
   if(a==='rmpin'){if(!lockCfg())return;return ask('Remove the PIN lock?',()=>{try{localStorage.removeItem(lockKey())}catch(e){}dr=false;toast('PIN removed')})}
   if(a==='dtoggle'){disc.on=!disc.on;if(!disc.on)disc.val=''}
   if(a==='rmpay')pays.splice(+id,1);
@@ -1437,11 +1551,19 @@ document.addEventListener('click',e=>{
   if(a==='bulkdraft'){if(bulkTask()){md=null;toast('Draft saved. Resume it from the bar at the bottom.')}else toast('Enter a quantity first','warn')}
   if(a==='bulkclear'){bulkQ={};bulkB={};bulkNote='';bulkRestored=0;draftDel('bulk:'+curBr);dropTask('bulk:'+curBr)}
   if(a==='minim'){minimize();return}
-  if(a==='taskopen'){const t=tasks.find(x=>x.id===id);if(t){tasks=tasks.filter(x=>x.id!==id);saveTasks();dr=false;if(t.kind==='bulk'){const d0=draftGet(t.dk);if(d0){bulkQ={...d0.q};bulkB={...d0.b};bulkNote=d0.n||''}bulkS='';bulkCat='';bulkF='all';bulkRestored=0;md='bulk'}else{md=t.md;mdx=t.mdx}}}
-  if(a==='taskx'){const t=tasks.find(x=>x.id===id);if(t){draftDel(t.dk);if(t.kind==='bulk'){bulkQ={};bulkB={};bulkNote=''}dropTask(t.key)}}
+  if(a==='taskopen'){const t=tasks.find(x=>x.id===id);if(t){tasks=tasks.filter(x=>x.id!==id);saveTasks();dr=false;if(t.kind==='held'){draftDel(t.dk);resumeHeld(t.hid)}else if(t.kind==='bulk'){const d0=draftGet(t.dk);if(d0){bulkQ={...d0.q};bulkB={...d0.b};bulkNote=d0.n||''}bulkS='';bulkCat='';bulkF='all';bulkRestored=0;md='bulk'}else{md=t.md;mdx=t.mdx}}}
+  if(a==='taskx'){const t=tasks.find(x=>x.id===id);if(t){draftDel(t.dk);if(t.kind==='bulk'){bulkQ={};bulkB={};bulkNote=''}if(t.kind==='held')save(heldKey(),getHeld().filter(h=>h.id!==t.hid));dropTask(t.key)}}
   if(a==='draftclear'){draftDel(fdKey());const f=document.querySelector('.modal form[data-form]');if(f){f.reset();const n=f.querySelector('.dnote');if(n)n.remove();const c=document.getElementById('sncount');if(c)c.textContent='0 entered'}dropTask(fdKey());draftFor='';return}
   if(a==='scansns'){const ta=document.querySelector('.modal textarea[name=sns]');if(!ta)return;scan(code=>{const have=ta.value.split(/[\n,;]+/).map(x=>x.trim()).filter(Boolean);if(have.includes(code)||allSns().has(code)){beep('bad');haptic('warn');toast((have.includes(code)?'Already in the list: ':'Already in stock: ')+code,'warn');return}ta.value=(ta.value.trim()?ta.value.replace(/\s+$/,'')+'\n':'')+code;beep('ok');haptic('tap');ta.dispatchEvent(new Event('input',{bubbles:true}))},{multi:true});return}
   if(a==='bfilter')bulkF=id;
+  if(a==='bsell')bulkSell=+id;
+  if(a==='rtmode'){rtMode=id;rtSel=''}
+  if(a==='rtmetric')rtMetric=id;
+  if(a==='rtnav'){const d=+id;if(rtMode==='year'){if(rtY+d<=new Date().getFullYear())rtY+=d}else{let y2=rtY,m2=rtM+d;if(m2<0){m2=11;y2--}if(m2>11){m2=0;y2++}const n2=new Date();if(y2<n2.getFullYear()||(y2===n2.getFullYear()&&m2<=n2.getMonth())){rtY=y2;rtM=m2}}rtSel=''}
+  if(a==='rtday')rtSel=rtSel===id?'':id;
+  if(a==='aigrow'){aiGrow=+id;localStorage.setItem('pos3_aigrow',String(aiGrow))}
+  if(a==='aigoalset'){const v=+($('#aigoal')||{}).value;if(v>0)localStorage.setItem(goalKey(),String(v));else localStorage.removeItem(goalKey())}
+  if(a==='aigoalclr')localStorage.removeItem(goalKey());
   if(a==='bulkgo'&&can('stock')){if(!bulkTotals().n)return toast('Enter a quantity for at least one product','warn');md='bulkreview'}
   if(a==='bulkback')md='bulk';
   if(a==='bulkdrop'){bulkQ[id]='';if(!bulkTotals().n)md='bulk'}
