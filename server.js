@@ -3,7 +3,7 @@ require('dotenv').config();
 if (process.env.DNS_SERVERS) require('dns').setServers(process.env.DNS_SERVERS.split(',').map(x => x.trim()));
 const express = require('express'), mongoose = require('mongoose'), bcrypt = require('bcryptjs'),
       jwt = require('jsonwebtoken'), path = require('path'), crypto = require('crypto');
-const T = require('./lib/transfer');
+const T = require('./lib/transfer'), BK = require('./lib/backup');
 const SECRET = process.env.JWT_SECRET;
 
 const app = express();
@@ -182,6 +182,108 @@ app.post('/api/logs/delete', auth, need('admin'), wrap(async (q, s) => {
   await logEvent(q, q.u, 'Audit log entries deleted', n + ' (' + how + ')');
   s.json({ ok: 1, n });
 }));
+
+// ---------- backups: a complete copy, sent by email or to Google Drive, now or automatically ----------
+const MAILCFG = () => ({ ok: !!(process.env.RESEND_API_KEY && process.env.MAIL_FROM), key: process.env.RESEND_API_KEY, from: process.env.MAIL_FROM });
+const GCFG = () => ({ ok: !!(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET), clientId: process.env.GOOGLE_CLIENT_ID, secret: process.env.GOOGLE_CLIENT_SECRET });
+const WDN = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const strip = a => a.map(({ _id, __v, ...r }) => r);
+async function buildBackup(co) {   // same format the Restore button reads (users and passwords are never included)
+  const f = { co }, L = Mo => Mo.find(f).lean().then(strip);
+  const [c, branches, cats, prods, sales, expenses, moves, logs, rets, lays, ledger, custs] = await Promise.all([Company.findOne({ code: co }).select('fields rcpt').lean(), L(Branch), L(Cat), L(Prod), L(Sale), L(Expense), L(Move), L(Log), L(Refund), L(Lay), L(Ledger), L(Cust)]);
+  return { v: 1, company: co, at: new Date().toISOString(), branches, fields: (c && c.fields) || [], rcpt: (c && c.rcpt) || {}, custs, lays, ledger, cats, prods, sales, expenses, moves, logs, rets };
+}
+const bkFile = co => { const i = new Date().toISOString(); return 'pos-backup-' + co + '-' + i.slice(0, 10).replace(/-/g, '') + '-' + i.slice(11, 16).replace(':', '') + '.json'; };
+const sysLog = (co, act, detail) => Log.create({ id: uid(), co, br: '', ts: Date.now(), by: 'System', act, detail: detail || '' }).catch(() => {});
+async function deliverBackup(co, to, kind) {   // to: { email, drive }
+  const c = await Company.findOne({ code: co }).lean() || {}, b = c.backup || {}, text = JSON.stringify(await buildBackup(co)), name = bkFile(co), res = { at: Date.now(), kind, size: text.length, name };
+  if (to.email) {
+    try {
+      const m = MAILCFG(); if (!m.ok) throw new Error('Email is not set up on this server yet.'); if (!b.email) throw new Error('Add an email address first.');
+      if (text.length > 30e6) throw new Error('The backup is too big to email. Use Google Drive.');
+      await BK.sendEmail({ key: m.key, from: m.from, to: b.email, subject: (c.name || co) + ' POS backup ' + name.slice(-17, -5), text: 'Your POS backup is attached (' + name + '). Keep it somewhere safe. To restore it: Settings > Backup & export > Restore.', filename: name, content: text });
+      res.email = { ok: true, to: b.email };
+    } catch (e) { res.email = { ok: false, err: e.message }; }
+  }
+  if (to.drive) {
+    try {
+      const g = GCFG(); if (!g.ok) throw new Error('Google Drive is not set up on this server yet.'); if (!(b.drive && b.drive.rt)) throw new Error('Google Drive is not connected.');
+      const access = await BK.googleAccess({ clientId: g.clientId, secret: g.secret, refresh: decCode(b.drive.rt) });
+      const folderId = await BK.driveEnsureFolder({ access, folderId: b.drive.folder });
+      if (folderId !== b.drive.folder) await Company.updateOne({ code: co }, { $set: { 'backup.drive.folder': folderId } });
+      await BK.driveUpload({ access, folderId, filename: name, content: text });
+      if (kind === 'auto' && b.auto && b.auto.keep) await BK.driveTrim({ access, folderId, keep: b.auto.keep }).catch(() => {});
+      res.drive = { ok: true };
+    } catch (e) { res.drive = { ok: false, err: e.message }; }
+  }
+  await Company.updateOne({ code: co }, { $set: { 'backup.last': res } });
+  const parts = [res.email && 'email ' + (res.email.ok ? 'sent' : 'FAILED: ' + res.email.err), res.drive && 'Google Drive ' + (res.drive.ok ? 'saved' : 'FAILED: ' + res.drive.err)].filter(Boolean);
+  await sysLog(co, (res.email && !res.email.ok) || (res.drive && !res.drive.ok) ? 'Backup problem' : 'Backup sent', (kind === 'auto' ? 'Automatic: ' : 'Manual: ') + parts.join(' · ') + ' · ' + Math.round(text.length / 1024) + ' KB');
+  return res;
+}
+let bkRunning = false;
+async function runDueBackups() {   // sends every automatic backup that is due (called by a timer, by the hourly Netlify job and by the cron address)
+  if (bkRunning) return { skipped: true }; bkRunning = true; const done = [];
+  try {
+    for (const c of await Company.find({ 'backup.auto.on': true, 'backup.auto.next': { $lte: Date.now() } }).select('code backup').lean()) {
+      const a = c.backup.auto;
+      await Company.updateOne({ code: c.code }, { $set: { 'backup.auto.next': Date.now() + 15 * 60000 } });   // claimed, so a second server cannot send it too
+      let r; try { r = await deliverBackup(c.code, { email: a.toEmail, drive: a.toDrive }, 'auto'); } catch (e) { r = {}; }
+      const ok = (!a.toEmail || (r.email && r.email.ok)) && (!a.toDrive || (r.drive && r.drive.ok));
+      await Company.updateOne({ code: c.code }, { $set: { 'backup.auto.next': ok ? BK.nextRun(Date.now(), a) : Date.now() + 3600000 } });   // a failed one is tried again in an hour
+      done.push({ co: c.code, ok: !!ok });
+    }
+  } finally { bkRunning = false; }
+  return { ran: done.length, done };
+}
+app.get('/api/backup', auth, need('admin'), wrap(async (q, s) => { const d = await buildBackup(q.u.co); await logEvent(q, q.u, 'Backup downloaded'); s.json(d); }));
+app.get('/api/backup/status', auth, need('admin'), wrap(async (q, s) => {
+  const c = await Company.findOne({ code: q.u.co }).select('backup').lean(), b = (c && c.backup) || {};
+  s.json({ email: { configured: MAILCFG().ok, to: b.email || '' }, drive: { configured: GCFG().ok, connected: !!(b.drive && b.drive.rt) }, auto: b.auto || null, last: b.last || null, now: Date.now() });
+}));
+app.post('/api/backup/settings', auth, need('admin'), wrap(async (q, s) => {
+  const d = q.body || {}, set = {}, cur = await Company.findOne({ code: q.u.co }).select('backup').lean(), b = (cur && cur.backup) || {};
+  if ('email' in d) { const e = String(d.email || '').trim().slice(0, 120); if (e && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) fail(400, 'That email address does not look right.'); set['backup.email'] = e; }
+  if (d.auto) {
+    const a = d.auto, hour = Math.round(+a.hour), emailNow = 'backup.email' in set ? set['backup.email'] : (b.email || '');
+    if (!(hour >= 0 && hour <= 23)) fail(400, 'Choose an hour from 0 to 23.');
+    const auto = { on: !!a.on, freq: a.freq === 'weekly' ? 'weekly' : 'daily', day: WDN.includes(a.day) ? a.day : 'Mon', hour, tz: BK.validTz(a.tz) ? a.tz : 'UTC', keep: Math.min(365, Math.max(1, Math.round(+a.keep) || 14)), toEmail: !!a.toEmail, toDrive: !!a.toDrive };
+    if (auto.on && !auto.toEmail && !auto.toDrive) fail(400, 'Choose where the automatic backup should go: email, Google Drive or both.');
+    if (auto.on && auto.toEmail && !emailNow) fail(400, 'Add an email address first.');
+    if (auto.on) auto.next = BK.nextRun(Date.now(), auto);
+    set['backup.auto'] = auto;
+  }
+  if (Object.keys(set).length) await Company.updateOne({ code: q.u.co }, { $set: set });
+  await logEvent(q, q.u, 'Backup settings changed', d.auto ? (d.auto.on ? 'automatic backup on' : 'automatic backup off') : 'email address');
+  s.json({ ok: 1, auto: set['backup.auto'] || null });
+}));
+app.post('/api/backup/send', auth, need('admin'), wrap(async (q, s) => {
+  const d = q.body || {}; if (!d.email && !d.drive) fail(400, 'Choose where to send the backup.');
+  s.json(await deliverBackup(q.u.co, { email: !!d.email, drive: !!d.drive }, 'manual'));
+}));
+const redirectUri = q => (process.env.PUBLIC_URL || ((q.headers['x-forwarded-proto'] || q.protocol || 'https') + '://' + (q.headers['x-forwarded-host'] || q.headers.host))).replace(/\/$/, '') + '/api/gdrive/callback';
+app.post('/api/gdrive/auth-url', auth, need('admin'), wrap(async (q, s) => {
+  const g = GCFG(); if (!g.ok) fail(400, 'Google Drive is not set up on this server yet.');
+  s.json({ url: BK.googleAuthUrl({ clientId: g.clientId, redirect: redirectUri(q), state: jwt.sign({ co: q.u.co, uid: q.u.id, k: 'gdrive' }, SECRET, { expiresIn: '15m' }) }) });
+}));
+app.get('/api/gdrive/callback', wrap(async (q, s) => {   // Google sends the person back here after they say yes
+  try {
+    if (q.query.error) throw new Error(String(q.query.error));
+    const st = jwt.verify(String(q.query.state || ''), SECRET); if (!st || st.k !== 'gdrive') throw new Error('bad state');
+    const g = GCFG(), tk = await BK.googleExchange({ code: String(q.query.code || ''), clientId: g.clientId, secret: g.secret, redirect: redirectUri(q) });
+    if (!tk.refresh_token) throw new Error('Google did not give a long-lasting permission. Try again.');
+    await Company.updateOne({ code: st.co }, { $set: { 'backup.drive': { rt: encCode(tk.refresh_token), at: Date.now() } } });
+    await sysLog(st.co, 'Google Drive connected', ''); s.redirect('/?drive=ok');
+  } catch (e) { s.redirect('/?drive=err'); }
+}));
+app.post('/api/gdrive/disconnect', auth, need('admin'), wrap(async (q, s) => {
+  const c = await Company.findOne({ code: q.u.co }).select('backup').lean(), rt = c && c.backup && c.backup.drive && c.backup.drive.rt;
+  if (rt) { const t = decCode(rt); if (t) await BK.googleRevoke(t); }
+  await Company.updateOne({ code: q.u.co }, { $unset: { 'backup.drive': '' } }); await logEvent(q, q.u, 'Google Drive disconnected'); s.json({ ok: 1 });
+}));
+const cron = wrap(async (q, s) => { const key = process.env.BACKUP_CRON_KEY, got = String(q.headers['x-cron-key'] || q.query.key || ''); if (!key || got !== key) fail(403, 'Not allowed'); s.json(await runDueBackups()); });
+app.get('/api/backup/cron', cron); app.post('/api/backup/cron', cron);
+app.runDueBackups = runDueBackups;
 
 // ---------- data ----------
 app.get('/api/data', auth, wrap(async (q, s) => {
@@ -672,6 +774,8 @@ module.exports = app;   // used by the Netlify function
 if (require.main === module) {   // normal `npm start` (Render, Railway, local)
   if (!SECRET || !process.env.MONGODB_URI) { console.error('Set MONGODB_URI and JWT_SECRET in .env'); process.exit(1); }
   mongoose.connect(process.env.MONGODB_URI)
-    .then(() => { try { ensureIndexes(); } catch (e) {} return app.listen(process.env.PORT || 3000, () => console.log('POS running on port ' + (process.env.PORT || 3000))); })
+    .then(() => { try { ensureIndexes(); } catch (e) {} const srv = app.listen(process.env.PORT || 3000, () => console.log('POS running on port ' + (process.env.PORT || 3000)));
+      const tm = setTimeout(() => runDueBackups().catch(() => {}), 2 * 60000), iv = setInterval(() => runDueBackups().catch(e => console.log('Backup check failed: ' + e.message)), 30 * 60000); if (tm.unref) tm.unref(); if (iv.unref) iv.unref();   // automatic backups while the server is running
+      return srv; })
     .catch(e => { console.error(e.message); process.exit(1); });
 }
